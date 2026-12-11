@@ -131,6 +131,11 @@ class Oido:
                         [(np.roll((men - men.mean()) / men.std(), k), -1) for k in range(12)]
         self.bajo_lento = 0.0
         self.agudo_lento = 0.0
+        self.env = np.zeros(384)      # "golpes" de los últimos ~9 s, para encontrar el tempo
+        self.env_t = np.zeros(384)
+        self.env_b = np.zeros(384)    # lo mismo pero solo el bombo, para saber dónde cae el beat
+        self.esp_ant = None
+        self.P = 0.0                  # duración del beat (s)
         self.e_ant, self.e_med, self.golpeado = 0.0, 1e-4, 0.3   # qué tan "golpeada" es la música (0 suave, 1 muy pegada)
         self.b_ant, self.b_med = 0.0, 1e-4
         if en_vivo:
@@ -166,8 +171,22 @@ class Oido:
             self.t_golpe = ahora
             self.historia = (self.historia + [ahora])[-10:]
             self.golpes_largos = (self.golpes_largos + [ahora])[-32:]
-            self._golpe_oido(ahora, nb)
+            if self.P:
+                n_b = self.beat_n + (1 if abs(ahora - self.t_prox) < abs(ahora - self.t_ult) else 0)
+                self.acentos[n_b % 4] = 0.9 * self.acentos[n_b % 4] + 0.1 * nb
         self.b_prom = 0.9 * self.b_prom + 0.1 * b
+        le = np.log1p(espectro[1:186] * 20)
+        salto = le - self.esp_ant if self.esp_ant is not None else le * 0
+        self.esp_ant = le
+        salto = np.maximum(0, salto)
+        self.env = np.roll(self.env, -1)
+        self.env_t = np.roll(self.env_t, -1)
+        self.env[-1] = 2.0 * salto[:7].mean() + salto[7:].mean()
+        self.env_t[-1] = ahora
+        self.env_b = np.roll(self.env_b, -1)
+        self.env_b[-1] = max(0.0, b - self.b_ant)
+        if self.n_cb % 20 == 0 and self.n_cb > 200:
+            self._buscar_tempo(ahora)
         self._avanzar_beats(ahora)
         self.bajo_lento = 0.995 * self.bajo_lento + 0.005 * nb
         # golpeado: cuánto salta el volumen y el bajo de un momento a otro (no depende de qué tan fuerte esté)
@@ -209,55 +228,75 @@ class Oido:
         if self.lenta > 0.6 and antes < 0.35 and ahora - self.t_drop > 8:
             self.t_drop = ahora
 
-    def _periodo(self):
-        v = self.bpm()
-        return 60.0 / v if v else 0.0
+    def _buscar_tempo(self, ahora):
+        """Compara los últimos ~9 s consigo mismos: el tempo es la distancia a la que todo se repite."""
+        np = self.np
+        ok = self.env_t > 0
+        x = self.env[ok]
+        n = len(x)
+        dt = (self.env_t[-1] - self.env_t[ok][0]) / max(1, n - 1)
+        if n < 190 or not 0.005 < dt < 0.1:
+            return
+        x = x - np.convolve(x, np.ones(17) / 17, "same")   # saca el fondo parejo
+        x = np.maximum(0, x)
+        x = np.convolve(x, [0.25, 0.5, 0.25], "same")
+        y = x - x.mean()
+        var = float((y * y).mean())
+        if var < 1e-9:
+            self.confianza *= 0.8
+            return
+        F = np.fft.rfft(y, 2 * n)
+        ac = np.fft.irfft(F * np.conj(F))[:n] / (np.arange(n, 0, -1) * var)
+        Ps = 60.0 / np.arange(66, 176, 0.5)
+        ej = np.arange(n)
+        punt = sum(w * np.interp(Ps * m / dt, ej, ac) for m, w in ((1, 0.5), (2, 0.3), (4, 0.2)))
+        peso = np.exp(-0.5 * (np.log2(60.0 / Ps / 112) / 0.75) ** 2)
+        if self.P:    # prefiere seguir con el tempo que ya tenía
+            peso = peso * (1 + 0.25 * np.exp(-0.5 * ((Ps / self.P - 1) / 0.03) ** 2) * self.confianza)
+        j = int(np.argmax(punt * peso))
+        c = max(0.0, min(1.0, (float(punt[j]) - 0.12) / 0.3))
+        self.confianza += 0.25 * (c - self.confianza)
+        P = float(Ps[j])
+        igual = self.P and abs(P / self.P - 1) < 0.04
+        if not igual and self.P and c < self.confianza * 0.9:
+            return
+        self.P = 0.7 * self.P + 0.3 * P if igual else P
+        # fase: en qué momento caen los golpes
+        P = self.P
+        fases = np.arange(0, P, dt / 2)
+        pk = np.arange(int((n - 2) * dt / P))
+        xb = self.env_b[ok]
+        xb = np.minimum(xb, np.percentile(xb, 98) + 1e-9)
+        xb = np.convolve(xb, [0.25, 0.5, 0.25], "same")
+        x = xb / (xb.std() + 1e-9) + 0.15 * x / (x.std() + 1e-9)
+        suma = np.interp((n - 1) - (fases[:, None] + pk[None, :] * P) / dt, ej, x) @ (0.9 ** pk)
+        ult = ahora - float(fases[int(np.argmax(suma))])
+        if not igual or not self.t_prox:
+            self.beat_n += 1
+            self.t_ult, self.t_prox = ult, ult + P
+        else:         # corrige el reloj de a poquito, sin saltos
+            err = (ult - self.t_ult + P / 2) % P - P / 2
+            self.t_ult += 0.5 * err
+            self.t_prox = self.t_ult + P
 
     def _avanzar_beats(self, ahora):
-        P = self._periodo()
-        if not P:
-            self.confianza = max(0.0, self.confianza - 0.002)
+        if not self.P or not self.t_prox:
             return
-        if self.t_prox == 0.0 or ahora - self.t_prox > 4 * P:
-            self.t_ult, self.t_prox = ahora, ahora + P
-            return
+        if ahora - self.t_prox > 4 * self.P:
+            self.t_prox = ahora
         while ahora >= self.t_prox:
             self.beat_n += 1
-            self.t_ult, self.t_prox = self.t_prox, self.t_prox + P
-        if ahora - self.t_golpe > 3 * P:   # se fue el ritmo
-            self.confianza = max(0.0, self.confianza - 0.004)
-
-    def _golpe_oido(self, ahora, fuerza):
-        P = self._periodo()
-        if not P or self.t_prox == 0.0:
-            return
-        e1, e2 = ahora - self.t_ult, ahora - self.t_prox   # distancia al beat anterior / siguiente
-        antes = abs(e2) < abs(e1)          # el golpe llegó un poquito antes del beat adivinado
-        err = e2 if antes else e1
-        if abs(err) < 0.15 * P:   # cayó donde lo esperaba: ajusto un poquito el reloj
-            self.t_ult += 0.3 * err
-            self.t_prox += 0.3 * err
-            self.confianza = min(1.0, self.confianza + 0.10)
-            n = self.beat_n + (1 if antes else 0)
-            self.acentos[n % 4] = 0.9 * self.acentos[n % 4] + 0.1 * fuerza
-            if antes:          # llegó un poquito antes: cuento el beat ya
-                self.beat_n += 1
-                self.t_ult, self.t_prox = ahora, ahora + P
-        else:
-            self.confianza = max(0.0, self.confianza - 0.08)
-            if self.confianza < 0.25:   # perdido: me engancho a este golpe
-                self.beat_n += 1
-                self.t_ult, self.t_prox = ahora, ahora + P
+            self.t_ult, self.t_prox = self.t_prox, self.t_prox + self.P
 
     def pulso(self):
         """(número de beat, segundos desde ese beat, duración del beat). Usa el ritmo adivinado si está seguro."""
-        P = self._periodo()
+        P = self.P
         if P and self.confianza > 0.35:
             # adelanto de 80 ms: lo que se demora el Bluetooth en llegar a la ampolleta
             d = max(0.0, time.time() + 0.08 - self.t_ult)
             extra = int(d // P)
             return self.beat_n + extra, d - extra * P, P
-        return self.golpes, self.desde_golpe(), P or 0.6
+        return self.golpes, self.desde_golpe(), 60.0 / (self.bpm() or 100)
 
     def compas(self):
         """0 = el primer tiempo del compás (el más fuerte), 1, 2, 3."""
@@ -273,6 +312,8 @@ class Oido:
         return max(0.0, min(1.0, alegria)), max(0.0, min(1.0, energia))
 
     def bpm(self):
+        if self.P and self.confianza > 0.35:
+            return int(round(60 / self.P))
         g = [x for x in self.golpes_largos if time.time() - x < 12]
         if len(g) < 6:
             return 0
