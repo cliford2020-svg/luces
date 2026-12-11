@@ -1,0 +1,177 @@
+"use strict";
+// La página. No sabe cómo se manejan las luces: eso lo hace motor.js (celu por Bluetooth, o Mac por WiFi).
+const VERSION = '6';
+const $ = id => document.getElementById(id);
+const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const plano = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const ESTRELLA = '<svg viewBox="0 0 24 24"><path d="m12 3.500 2.600 5.400 5.900.8-4.300 4.100 1 5.900-5.200-2.800-5.200 2.800 1-5.900-4.300-4.100 5.900-.8z"/></svg>';
+const CORTE = 6;
+
+let D = null;                                   // datos.json
+let S = { actual: null, auto: null, temp: 0, dj: null, brillo: 100, velocidad: 100, quieto: false };
+let FAV = guardado('fav', []), TAB = guardado('pestana', 'Playa'), ABIERTOS = new Set(), tocado = 0;
+
+// ---------- lista de efectos ----------
+function tarjeta(k) {
+  const e = D.efectos[k], fav = FAV.includes(k);
+  const aj = e[5] ? 'Sigue la música' : e[9] ? `Fijo, intensidad ${e[8]}%` : `Vel ${e[7]}% · Int ${e[8]}%`;
+  return `<div class="card${k === S.actual ? ' act' : ''}" data-k="${k}" style="--g:${e[4]}"><button class="ir"><span class="sw"></span>` +
+    `<span class="nm">${esc(e[0])}</span><span class="ds">${esc(e[3])}</span><span class="aj">${aj}</span></button>` +
+    `<button class="fav" aria-pressed="${fav}" aria-label="${fav ? 'Quitar de' : 'Guardar en'} favoritos: ${esc(e[0])}">${ESTRELLA}</button></div>`;
+}
+function variados(ks) {            // muestra primero uno de cada movimiento, no diez iguales
+  const por = {};
+  ks.forEach(k => { const m = D.efectos[k][0].split(' · ')[1] || ''; (por[m] = por[m] || []).push(k); });
+  const filas = Object.values(por), r = [];
+  for (let n = 0; r.length < ks.length; n++) filas.forEach((f, j) => { const c = f.length; if (n < c) r.push(f[(n + j * 2) % c]); });
+  return r;
+}
+function bloque(titulo, sub, ks) {
+  const todo = ABIERTOS.has(titulo) || ks.length <= CORTE + 2;
+  return `<section data-g="${esc(titulo)}"><h2>${esc(titulo)}</h2><p class="sub">${esc(sub)}</p>` +
+    `<div class="grid">${(todo ? ks : ks.slice(0, CORTE)).map(tarjeta).join('')}</div>` +
+    (ks.length > CORTE + 2 ? `<button class="mas">${todo ? 'Mostrar menos' : 'Ver los ' + ks.length}</button>` : '') + '</section>';
+}
+function pintaLista() {
+  const q = plano($('buscar').value.trim());
+  $('crear').hidden = TAB !== 'Crear' || !!q;
+  let h = '';
+  if (q) {
+    const pals = q.split(/\s+/);
+    const ks = Object.keys(D.efectos).filter(k => { const e = D.efectos[k], t = plano(e[0] + ' ' + e[2] + ' ' + e[3]); return k !== 'mi_efecto' && pals.every(p => t.includes(p)); });
+    h = ks.length ? `<section><h2>${ks.length} ${ks.length === 1 ? 'efecto' : 'efectos'}</h2><p class="sub">${ks.length > 60 ? 'Van los primeros 60. Escribe otra palabra para achicar la lista.' : 'Buscando en todos los ambientes'}</p><div class="grid">${ks.slice(0, 60).map(tarjeta).join('')}</div></section>`
+      : '<p class="vacio">No hay efectos con esas palabras. Prueba con un color, un lugar o un movimiento, como «ola» o «vela».</p>';
+  } else if (TAB === 'Favoritos') {
+    const ks = FAV.filter(k => D.efectos[k]);
+    h = ks.length ? `<section><h2>Favoritos</h2><p class="sub">Los que guardaste con la estrella</p><div class="grid">${ks.map(tarjeta).join('')}</div></section>`
+      : '<p class="vacio">Todavía no guardas ninguno. Toca la estrella de un efecto y aparece aquí.</p>';
+  } else if (TAB !== 'Crear') {
+    for (const g of D.categorias.find(c => c[0] === TAB)[1])
+      h += bloque(g, D.sub[g], variados(Object.keys(D.efectos).filter(k => D.efectos[k][2] === g)));
+  }
+  $('lista').innerHTML = h;
+}
+function pintaPestanas() {
+  $('pestanas').innerHTML = [...D.categorias.map(c => c[0]), 'Favoritos', 'Crear'].map(t => `<button aria-current="${t === TAB}" data-t="${t}">${t}</button>`).join('');
+}
+$('pestanas').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  TAB = b.dataset.t; guardar('pestana', TAB); $('buscar').value = '';
+  $('pestanas').querySelectorAll('button').forEach(x => x.setAttribute('aria-current', x === b));
+  pintaLista();
+  const p = $('pestanas'); p.scrollTo({ left: b.offsetLeft - 60, behavior: 'smooth' });
+  const tope = p.parentElement.offsetTop + $('modos').offsetTop - p.parentElement.offsetTop;
+  if (scrollY > tope) scrollTo(0, tope);
+};
+let tBuscar; $('buscar').oninput = () => { clearTimeout(tBuscar); tBuscar = setTimeout(pintaLista, 150); };
+$('lista').onclick = e => {
+  const card = e.target.closest('.card'), mas = e.target.closest('.mas');
+  if (mas) {
+    const s = mas.parentElement, g = s.dataset.g, cerrar = ABIERTOS.has(g);
+    cerrar ? ABIERTOS.delete(g) : ABIERTOS.add(g); pintaLista();
+    if (cerrar) document.querySelector(`section[data-g="${g}"]`).scrollIntoView();
+  } else if (card) {
+    const k = card.dataset.k;
+    if (e.target.closest('.fav')) {
+      FAV = FAV.includes(k) ? FAV.filter(x => x !== k) : [...FAV, k]; guardar('fav', FAV);
+      if (TAB === 'Favoritos' && !$('buscar').value) pintaLista(); else card.outerHTML = tarjeta(k);
+    } else { tocado = 0; Motor.prender(k); }
+  }
+};
+
+// ---------- estado que manda el motor ----------
+function onEstado(n) {
+  if (!D) return;
+  const cambio = n.actual !== S.actual;
+  if (cambio) tocado = 0;
+  if (Date.now() - tocado < 1500) { n.brillo = S.brillo; n.velocidad = S.velocidad; }   // no le muevas la barra mientras la mueve
+  S = { ...S, ...n };
+  const e = S.actual && D.efectos[S.actual];
+  document.querySelectorAll('.card').forEach(c => c.classList.toggle('act', c.dataset.k === S.actual));
+  $('ahora').innerHTML = e ? esc(e[0]).replace(' · ', '<br>') : 'Elige un efecto para prenderlas';
+  if (e) $('playa').style.setProperty('--ahora', e[4]);
+  $('bQuieto').classList.toggle('on', !!S.quieto); $('bAuto').classList.toggle('on', !!S.auto); $('bTemp').classList.toggle('on', S.temp > 0);
+  $('filaVel').classList.toggle('fija', !!(e && e[9])); $('velocidad').disabled = !!(e && e[9]);
+  pintaBarras(); pintaModos();
+  if (!MIO_LISTO && S.mio) { MIO_LISTO = true; SEL = S.mio.colores.map(aHex); MOV = S.mio.mov; pintaCrear(); }
+}
+function pintaBarras() {
+  const e = S.actual && D.efectos[S.actual];
+  for (const [id, out, v] of [['brillo', 'vb', S.brillo], ['velocidad', 'vv', S.velocidad]]) {
+    const el = $(id); if (+el.value !== v) el.value = v;
+    el.style.setProperty('--p', (v - el.min) / (el.max - el.min) * 100 + '%');
+    $(out).textContent = id === 'velocidad' && e && e[9] ? 'Fijo' : v + '%';
+  }
+  $('bReset').hidden = !e || (S.brillo === e[8] && (e[9] || S.velocidad === e[7]));
+  const p = $('playa');
+  p.style.setProperty('--alto', e ? S.brillo / 100 : 0);
+  const dur = Math.round(900 / Math.max(20, S.velocidad) * 10) / 10 + 's';
+  if (p.style.getPropertyValue('--dur') !== dur) p.style.setProperty('--dur', dur);
+  p.classList.toggle('quieta', !e || e[9] || !!S.quieto);
+}
+for (const id of ['brillo', 'velocidad']) $(id).oninput = () => { tocado = Date.now(); S[id] = +$(id).value; pintaBarras(); Motor.ajustar(id, S[id]); };
+$('bReset').onclick = () => { tocado = 0; Motor.restablecer(); };
+function pintaModos() {
+  const c = [];
+  if (S.auto) c.push(`Al azar: ${D.tipos[S.auto.tipo][0].toLowerCase()}, cada ${S.auto.cada} min`);
+  if (S.temp > 0) { const m = Math.ceil(S.temp / 60); c.push('Se apaga en ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + m % 60 + ' min' : m + ' min')); }
+  if (S.dj && S.actual) {
+    if (S.dj.vibra && /^dj(_tierno|_onda|_fiesta)?$/.test(S.actual)) c.push(`<i style="background:${S.dj.color}"></i>${esc(S.dj.vibra.replace(/^\S+\s/, ''))}`);
+    if (S.dj.bpm) c.push(S.dj.bpm + ' BPM');
+    if (S.actual.startsWith('dj')) c.push(esc(S.dj.estilo.replace('✨ ', '')));
+  }
+  if (S.mic) c.push(esc(S.mic));
+  const h = c.map(x => `<span class="chip">${x}</span>`).join('');
+  if ($('modos').innerHTML !== h) $('modos').innerHTML = h;
+}
+
+// ---------- botones de abajo ----------
+$('stop').onclick = () => Motor.parar();
+$('bQuieto').onclick = () => Motor.quieto(!S.quieto);
+function hoja(t, p, h, alTocar) {
+  $('hT').textContent = t; $('hP').textContent = p; $('hO').innerHTML = h; $('hoja').hidden = false; $('hC').focus({ preventScroll: true });
+  $('hO').onclick = e => { const b = e.target.closest('button'); if (b) alTocar(b); };
+}
+const cerrarHoja = () => { $('hoja').hidden = true; };
+$('hC').onclick = cerrarHoja;
+$('hoja').onclick = e => { if (e.target.id === 'hoja') cerrarHoja(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarHoja(); });
+let tipo = 'tranquilo';
+$('bAuto').onclick = () => hoja('Al azar', 'Va cambiando solo de efecto, cada uno con su velocidad e intensidad.',
+  '<h3>Qué efectos</h3><div class="ops">' + Object.entries(D.tipos).map(([k, v]) => `<button data-t="${k}" aria-pressed="${k === tipo}">${v[0]}</button>`).join('') + '</div>' +
+  '<h3>Cambiar cada</h3><div class="ops">' + [1, 3, 5, 10].map(m => `<button data-m="${m}">${m} min</button>`).join('') +
+  (S.auto ? '<button class="full" data-off="1">Desactivar</button>' : '') + '</div>', b => {
+    if (b.dataset.t) { tipo = b.dataset.t; $('hO').querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', x === b)); return; }
+    Motor.aleatorio(b.dataset.off ? null : tipo, +b.dataset.m); cerrarHoja();
+  });
+$('bTemp').onclick = () => hoja('Apagar en', 'Las luces se apagan solas cuando se acabe el tiempo.',
+  '<div class="ops">' + [[15, '15 min'], [30, '30 min'], [60, '1 hora'], [90, '1 h 30'], [120, '2 horas'], [180, '3 horas']].map(([m, n]) => `<button data-m="${m}">${n}</button>`).join('') +
+  (S.temp > 0 ? '<button class="full" data-m="0">Cancelar el timer</button>' : '') + '</div>', b => { Motor.temporizador(+b.dataset.m); cerrarHoja(); });
+
+// ---------- crear ----------
+const COLS = ['ff0000', 'ff3c00', 'ff7800', 'ffb400', 'ffe600', 'b4ff00', '00ff3c', '00ffa0', '00e6ff', '0096ff', '0028ff', '5a00ff', '9600ff', 'd200ff', 'ff00c8', 'ff0078',
+  'ffffff', 'ffb4c8', 'ffc8a0', 'fff0a0', 'b4ffc8', 'a0e6ff', 'c8b4ff', 'ffa0e6'];
+const aHex = c => c.map(x => x.toString(16).padStart(2, '0')).join('');
+const deHex = h => [0, 2, 4].map(j => parseInt(h.slice(j, j + 2), 16));
+let SEL = ['ff0078', '9600ff', 'ff7800'], MOV = 'Ola', MIO_LISTO = false;
+function pintaCrear() {
+  $('paleta').innerHTML = COLS.map(c => `<button aria-label="Color ${c}" aria-pressed="${SEL.includes(c)}" data-c="${c}" style="background:#${c}"></button>`).join('');
+  $('elegidos').innerHTML = SEL.length ? SEL.map((c, i) => `<span style="background:#${c}">${i + 1}</span>`).join('') : 'Toca los colores de arriba';
+  $('nsel').textContent = SEL.length + ' de 6';
+  $('prenderMio').disabled = !SEL.length;
+  $('movs').innerHTML = Object.entries(D.movs).map(([g, l]) => `<div class="gr">${g}</div>` + l.map(m => `<button class="mv" aria-pressed="${m === MOV}" data-m="${m}">${m}</button>`).join('')).join('');
+}
+$('paleta').onclick = e => { const b = e.target.closest('button'); if (!b) return; const c = b.dataset.c; SEL = SEL.includes(c) ? SEL.filter(x => x !== c) : SEL.length < 6 ? [...SEL, c] : SEL; pintaCrear(); };
+$('elegidos').onclick = e => { const s = e.target.closest('span'); if (s) { SEL.splice(+s.textContent - 1, 1); pintaCrear(); } };
+$('movs').onclick = e => { const b = e.target.closest('.mv'); if (b) { MOV = b.dataset.m; pintaCrear(); } };
+$('prenderMio').onclick = () => Motor.mio(SEL.map(deHex), MOV);
+
+async function arrancar() {
+  try { D = await (await fetch('datos.json?v=' + VERSION)).json(); }
+  catch (e) { $('aviso').hidden = false; $('aviso').textContent = 'No se pudieron cargar los efectos. Recarga la página.'; return; }
+  if (![...D.categorias.map(c => c[0]), 'Favoritos', 'Crear'].includes(TAB)) TAB = 'Playa';
+  pintaPestanas(); pintaLista(); pintaCrear(); pintaBarras();
+  Motor.iniciar();
+}

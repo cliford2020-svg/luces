@@ -2468,6 +2468,470 @@ _mus2 = {
 EFECTOS.update(_mus2)
 
 
+# ======================================================================
+#  500 EFECTOS NUEVOS: 10 ambientes x 10 paletas x 5 movimientos
+#  Cada uno trae su propia velocidad e intensidad (AJUSTE_REC)
+# ======================================================================
+AJUSTE_REC = {}   # clave -> (velocidad %, brillo %) recomendados
+
+
+def _osc(x):
+    """0..1, sube y baja suave; x en vueltas."""
+    return 0.5 - 0.5 * math.cos(2 * math.pi * x)
+
+
+def _cerca(a, b, ancho):
+    """1 si la luz está justo ahí, 0 si está lejos (en el círculo 1→6)."""
+    d = abs((a - b + N / 2) % N - N / 2)
+    return suave(max(0.0, 1 - d / ancho))
+
+
+def _brillante(pal):
+    return entre(max(pal, key=sum), BLANCO, 0.25)
+
+
+# --- fijos (no se mueven) ---
+def mv_liso(k, t, p, s):
+    return p[0]
+
+
+def mv_degradado(k, t, p, s):
+    x = k / (N - 1) * (len(p) - 1)
+    a = min(len(p) - 2, int(x))
+    return entre(p[a], p[a + 1], x - a)
+
+
+def mv_intercalado(k, t, p, s):
+    return p[k % 2]
+
+
+def mv_mitades(k, t, p, s):
+    return p[0] if k < 3 else p[1]
+
+
+def mv_centro(k, t, p, s):
+    return (p[0], p[1], p[2])[min(k, 5 - k)]
+
+
+# --- parpadeos suaves ---
+def mv_vela(k, t, p, s):
+    n = 0.55 * ruido((s, k), t * 1.3) + 0.45 * ruido((s, k, "b"), t * 3.1)
+    return escala(mezcla(k / N, p), 0.45 + 0.55 * n)
+
+
+def mv_titilar(k, t, p, s):
+    n, f = divmod(t * 0.8 + k * 0.37, 1)
+    v = azar(s, int(n), k).random()
+    return entre(escala(p[k % len(p)], 0.5), _brillante(p), math.sin(math.pi * f) ** 2 if v < 0.4 else 0)
+
+
+def mv_pestaneo(k, t, p, s):
+    n, f = divmod(t / 4 + k * 0.13, 1)
+    baja = max(0.0, 1 - abs(f - 0.5) / 0.09) if azar(s, int(n), k).random() < 0.7 else 0
+    return escala(mezcla(k / N + t / 90, p), 1 - 0.75 * suave(baja))
+
+
+def mv_luciernaga(k, t, p, s):
+    n, f = divmod(t / 3.2 + azar(s, k).random(), 1)
+    on = azar(s, int(n), k, "l").random() < 0.55
+    return entre(escala(p[0], 0.14), p[1 + (int(n) + k) % (len(p) - 1)], math.sin(math.pi * f) ** 2 if on else 0)
+
+
+def mv_guino(k, t, p, s):
+    n, f = divmod(t / 1.8, 1)
+    v = max(0.0, 1 - abs(f - 0.25) / 0.14) + max(0.0, 1 - abs(f - 0.6) / 0.14)
+    return entre(escala(p[k % len(p)], 0.55), _brillante(p), suave(v) if k == azar(s, int(n)).randrange(N) else 0)
+
+
+# --- sexys ---
+def mv_respiracion(k, t, p, s):
+    return escala(mezcla(t / 60 + k * 0.05, p), 0.3 + 0.7 * _osc(t / 7))
+
+
+def mv_caricia(k, t, p, s):
+    return entre(escala(p[0], 0.3), p[1], _cerca(k, t / 1.6 % N, 2.4))
+
+
+def mv_penumbra(k, t, p, s):
+    foco = _osc(t / 22) * (N - 1)
+    return entre(escala(p[0], 0.12), p[1], max(0.0, 1 - abs(k - foco) / 1.7))
+
+
+def mv_seda(k, t, p, s):
+    return mezcla(t / 28 + 0.16 * math.sin(t / 5 + k * 0.9), p)
+
+
+def mv_pulso(k, t, p, s):
+    f = t / 1.9 % 1
+    v = math.exp(-((f - 0.12) / 0.07) ** 2) + 0.6 * math.exp(-((f - 0.36) / 0.08) ** 2)
+    return escala(mezcla(t / 50, p), 0.4 + 0.6 * min(1.0, v))
+
+
+# --- de a dos ---
+def mv_acercarse(k, t, p, s):
+    x = 2.5 * _osc(t / 9)          # parten en 1 y 6, se juntan al medio
+    a, b = max(0.0, 1 - abs(k - x) / 1.3), max(0.0, 1 - abs(k - (5 - x)) / 1.3)
+    c = entre(escala(p[2], 0.2), p[0], a)
+    return entre(c, p[1], b)
+
+
+def mv_baile(k, t, p, s):
+    c = entre(escala(p[2], 0.18), p[0], _cerca(k, t / 1.8 % N, 1.8))
+    return entre(c, p[1], _cerca(k, (t / 1.8 + 3) % N, 1.8))
+
+
+def mv_latido2(k, t, p, s):
+    lado = k % 2
+    f = (t / 2.2 + lado * 0.5) % 1
+    return escala(p[lado], 0.35 + 0.65 * math.exp(-((f - 0.2) / 0.13) ** 2))
+
+
+def mv_suspiro(k, t, p, s):
+    f = t / 8 % 1
+    v = suave(f / 0.35) if f < 0.35 else suave(1 - (f - 0.35) / 0.65)
+    return entre(escala(p[0], 0.35), mezcla(k / N, p), v)
+
+
+def mv_susurro(k, t, p, s):
+    n, f = divmod(t / 3, 1)        # una luz le contesta a la del frente
+    q = azar(s, int(n)).randrange(3)
+    cual = q if f < 0.5 else q + 3
+    return entre(escala(p[2], 0.35), p[0] if f < 0.5 else p[1], math.sin(math.pi * (f * 2 % 1)) if k == cual else 0)
+
+
+# --- con gente ---
+def mv_ronda(k, t, p, s):
+    return mezcla(k / N - t / 9, p)
+
+
+def mv_pares(k, t, p, s):
+    return entre(p[k % len(p)], p[(k + 1) % len(p)], suave(_osc(t / 5) * 1.6 - 0.3))
+
+
+def mv_conversa(k, t, p, s):
+    n, f = divmod(t / 1.4, 1)
+    a, b = azar(s, int(n)).randrange(N), azar(s, int(n) - 1).randrange(N)
+    v = suave(f * 2) if k == a else 0
+    v = max(v, suave(1 - f * 2) if k == b else 0)
+    return escala(p[k % len(p)], 0.45 + 0.55 * v)
+
+
+def mv_brindis(k, t, p, s):
+    f = t / 6 % 1
+    if f < 0.6:
+        return escala(mezcla(k / N, p), 0.35 + 0.65 * suave(f * 6 / 3.6 * 1.4 - k * 0.07))
+    chispa = azar(s, int(t * 4), k).random() < 0.35
+    return entre(mezcla(k / N, p), _brillante(p), 0.8 if chispa else 0)
+
+
+def mv_salto(k, t, p, s):
+    n, f = divmod(t / 1.1, 1)
+    quien = (int(n) * 2 + int(n) // 3) % N     # 1-3-5-2-4-6
+    return entre(escala(p[k % len(p)], 0.4), p[int(n) % len(p)], 1 - f if k == quien else 0)
+
+
+# --- playa ---
+def mv_marea(k, t, p, s):
+    orilla = 1.2 + 4.2 * _osc(t / 10)
+    return entre(p[2], mezcla(t / 40 + k * 0.06, p[:2]), suave(orilla - k + 0.5))
+
+
+def mv_reflejo(k, t, p, s):
+    b = mezcla(k / N * 0.6 + t / 50, p)
+    n = ruido((s, k), t * 1.1)
+    return entre(escala(b, 0.75), _brillante(p), max(0.0, n - 0.62) * 2)
+
+
+def mv_brisa(k, t, p, s):
+    return escala(mezcla(0.12 * math.sin(t / 3.5 - k * 0.8) + t / 70, p), 0.7 + 0.3 * math.sin(t / 2.2 - k * 0.7))
+
+
+def mv_rompeola(k, t, p, s):
+    f = t / 7 % 1 * 9 - 1
+    d = f - k
+    base = escala(p[0], 0.55)
+    if d < 0:
+        return entre(base, p[1], 1 + d) if d > -1 else base
+    return entre(base, entre(p[1], _brillante(p), 0.5), math.exp(-d * 0.8))
+
+
+def mv_horizonte(k, t, p, s):
+    return mezcla(abs(k - 2.5) / 8 + t / 45, p)
+
+
+# --- cena, pantalla y sueño ---
+def mv_candelabro(k, t, p, s):
+    r = ruido((s, k // 2), t * 1.6)
+    return escala(p[k % 2], 0.55 + 0.45 * r)
+
+
+def mv_sobremesa(k, t, p, s):
+    return escala(mezcla(t / 45 + (k % 3) * 0.1, p), 0.8 + 0.2 * math.sin(t / 4 + k))
+
+
+def mv_burbujas(k, t, p, s):
+    d = (t / 1.2 - k + azar(s, k).random()) % 5
+    return entre(escala(mezcla(k / N, p), 0.6), _brillante(p), max(0.0, 1 - abs(d - 1)) * 0.75)
+
+
+def mv_pantalla(k, t, p, s):           # 3 y 4 (frente) más oscuras, para ver la tele
+    return escala(mezcla(t / 60 + k * 0.05, p), (1.0, 0.6, 0.25)[min(k, 5 - k)])
+
+
+def mv_escena(k, t, p, s):
+    n, f = divmod(t / 12, 1)
+    a, b = p[int(n) % len(p)], p[(int(n) + 1) % len(p)]
+    return escala(entre(a, b, suave((f - 0.7) / 0.3 - k * 0.04)), 0.85)
+
+
+def mv_creditos(k, t, p, s):
+    return entre(escala(p[0], 0.35), p[1], _cerca(k, t / 3 % N, 3))
+
+
+def mv_orilla(k, t, p, s):
+    return escala(mezcla(min(k, 5 - k) * 0.12, p), 0.65 + 0.35 * _osc(t / 11 - min(k, 5 - k) * 0.12))
+
+
+def mv_tension(k, t, p, s):
+    return escala(p[k % 2], 0.35 + 0.65 * ruido((s, k % 2), t / 2.5))
+
+
+def mv_arrullo(k, t, p, s):
+    return entre(escala(p[0], 0.55), p[1], 0.5 + 0.5 * math.sin(2 * math.pi * t / 8) * math.cos(math.pi * k / 5))
+
+
+def mv_nube(k, t, p, s):
+    return mezcla(ruido((s, k), t / 9) + k * 0.04, p)
+
+
+def mv_estrellita(k, t, p, s):
+    n, f = divmod(t / 5, 1)
+    return entre(escala(p[0], 0.4), p[1], math.sin(math.pi * f) ** 2 if k == azar(s, int(n)).randrange(N) else 0)
+
+
+def mv_ojos(k, t, p, s):
+    return escala(mezcla(t / 120, p), 0.25 + 0.6 * _osc(t / 10) ** 2)
+
+
+# --- fiesta en la casa ---
+def mv_pista(k, t, p, s):
+    n, f = divmod(t * 1.6, 1)
+    return escala(p[azar(s, int(n), k).randrange(len(p))], 0.55 + 0.45 * (1 - f))
+
+
+def mv_tren(k, t, p, s):
+    return entre(escala(p[2], 0.1), p[int(t * 3 / N) % 2], _cerca(k, t * 3 % N, 2.2))
+
+
+def mv_rebote(k, t, p, s):
+    x = t * 2.4 % 10
+    x = x if x <= 5 else 10 - x
+    return entre(escala(p[2], 0.12), p[int(t * 2.4 / 5) % 2], max(0.0, 1 - abs(k - x) / 1.4))
+
+
+def mv_coro(k, t, p, s):
+    n, f = divmod(t * 1.2, 1)
+    return escala(p[(int(n) + k % 2) % len(p)], 0.35 + 0.65 * max(0.0, 1 - f * 1.2))
+
+
+def mv_llenar(k, t, p, s):
+    n, f = divmod(t / 3.5, 1)
+    return entre(p[int(n) % len(p)], p[(int(n) + 1) % len(p)], suave(f * 7 - k))
+
+
+# ambiente: (subtítulo, velocidad, intensidad, movimientos, paletas)
+AMBIENTES = {
+    "Fijos sutiles": ("No se mueven: eliges el color y listo", 100, 60, [
+        ("Liso", "Un solo color en toda la pieza", mv_liso, 0),
+        ("Degradado", "De un color a otro, de la 1 a la 6", mv_degradado, 0),
+        ("Intercalado", "Un color sí, un color no", mv_intercalado, 0),
+        ("Mitad y mitad", "Media pieza de cada color", mv_mitades, 0),
+        ("Espejo", "Igual por los dos lados", mv_centro, 0)], [
+        ("Arena tibia", (255, 170, 90), (255, 120, 60), (255, 205, 150)),
+        ("Rosa empolvado", (255, 110, 130), (255, 165, 150), (220, 80, 140)),
+        ("Salvia", (110, 200, 110), (190, 220, 120), (60, 170, 130)),
+        ("Azul lino", (90, 140, 255), (140, 200, 255), (60, 90, 220)),
+        ("Lila seco", (170, 100, 255), (220, 140, 255), (120, 80, 230)),
+        ("Terracota", (255, 80, 30), (255, 135, 60), (210, 50, 40)),
+        ("Miel", (255, 150, 20), (255, 190, 70), (255, 105, 20)),
+        ("Menta fría", (70, 255, 180), (120, 240, 230), (40, 200, 140)),
+        ("Coral claro", (255, 85, 70), (255, 135, 105), (255, 60, 110)),
+        ("Luz de luna", (170, 195, 255), (220, 225, 255), (120, 150, 255))]),
+    "Parpadeo suave": ("Titilan despacito, sin encandilar", 100, 70, [
+        ("Vela", "Tiembla como una llama", mv_vela, 0),
+        ("Titilar", "Lucecitas que suben y bajan", mv_titilar, -10),
+        ("Pestañeo", "Cada luz cierra los ojos un ratito", mv_pestaneo, 10),
+        ("Luciérnaga", "Casi oscuro, con puntitos que aparecen", mv_luciernaga, -15),
+        ("Guiño", "De a una, dos parpadeos cortitos", mv_guino, -20)], [
+        ("Farolito", (255, 130, 20), (255, 180, 70), (255, 90, 10)),
+        ("Escarcha", (120, 190, 255), (200, 230, 255), (70, 120, 255)),
+        ("Polvo de hadas", (255, 120, 210), (190, 140, 255), (255, 190, 230)),
+        ("Bosque dormido", (20, 130, 50), (200, 255, 70), (90, 220, 90)),
+        ("Brasas", (255, 45, 5), (255, 110, 10), (190, 20, 5)),
+        ("Guirnalda", (255, 70, 50), (255, 190, 50), (60, 220, 110)),
+        ("Cielo de campo", (20, 40, 160), (180, 200, 255), (70, 70, 220)),
+        ("Champaña", (255, 185, 100), (255, 225, 170), (255, 145, 80)),
+        ("Aurora chica", (20, 220, 150), (70, 130, 255), (170, 90, 255)),
+        ("Frutilla", (255, 35, 70), (255, 110, 130), (255, 170, 160))]),
+    "Sexy": ("Luz baja, lenta y calentita", 80, 45, [
+        ("Respiración", "Sube y baja toda junta, como respirando", mv_respiracion, 0),
+        ("Caricia", "Un brillo suave que recorre la pieza", mv_caricia, -10),
+        ("Penumbra", "Casi oscuro, con una sola luz que pasea", mv_penumbra, -15),
+        ("Seda", "Los colores se deslizan uno en otro", mv_seda, 10),
+        ("Pulso", "Late como un corazón tranquilo", mv_pulso, -5)], [
+        ("Vino tinto", (170, 0, 35), (255, 20, 60), (110, 0, 60)),
+        ("Terciopelo", (150, 0, 90), (255, 0, 110), (90, 0, 140)),
+        ("Labial rojo", (255, 0, 20), (255, 40, 70), (190, 0, 30)),
+        ("Medianoche", (60, 0, 170), (190, 0, 200), (20, 10, 130)),
+        ("Cereza negra", (130, 0, 50), (230, 0, 80), (70, 0, 70)),
+        ("Ámbar", (255, 85, 0), (255, 140, 30), (200, 35, 0)),
+        ("Neón de motel", (255, 0, 140), (30, 80, 255), (150, 0, 255)),
+        ("Piel tostada", (255, 110, 50), (255, 150, 95), (230, 65, 45)),
+        ("Orquídea", (200, 0, 200), (255, 70, 190), (110, 0, 190)),
+        ("Humo violeta", (90, 30, 190), (160, 70, 230), (200, 20, 120))]),
+    "En pareja": ("Dos luces que se buscan", 90, 55, [
+        ("Acercarse", "Parten en las puntas y se juntan al medio", mv_acercarse, 0),
+        ("Baile lento", "Dos luces giran siempre frente a frente", mv_baile, -10),
+        ("Dos latidos", "Laten una después de la otra", mv_latido2, 0),
+        ("Suspiro", "Se enciende rápido y se va de a poco", mv_suspiro, 0),
+        ("Susurro", "Una luz le contesta a la del frente", mv_susurro, -5)], [
+        ("Primera cita", (255, 70, 110), (255, 150, 70), (190, 50, 130)),
+        ("Aniversario", (255, 0, 50), (255, 170, 80), (170, 0, 60)),
+        ("Cucharita", (255, 130, 90), (255, 100, 140), (200, 70, 80)),
+        ("Luna de miel", (255, 165, 50), (255, 90, 130), (210, 80, 60)),
+        ("Vuelta en auto", (255, 50, 120), (60, 110, 255), (90, 30, 170)),
+        ("Pétalos", (255, 90, 150), (255, 170, 190), (210, 40, 110)),
+        ("Bajo la manta", (255, 120, 40), (190, 60, 170), (150, 50, 50)),
+        ("Cielo y mar", (90, 170, 255), (0, 210, 190), (30, 70, 190)),
+        ("Chocolate", (255, 90, 40), (220, 50, 70), (140, 40, 20)),
+        ("Tú y yo", (170, 70, 255), (255, 80, 150), (90, 40, 180))]),
+    "Con amigos": ("Colores vivos para conversar y reírse", 110, 85, [
+        ("Ronda", "Los colores dan la vuelta a la pieza", mv_ronda, 0),
+        ("Cambio de puesto", "Los colores se cambian de lado", mv_pares, 0),
+        ("Conversa", "Se encienden por turnos, como hablando", mv_conversa, -10),
+        ("Brindis", "Sube, y al final saltan chispitas", mv_brindis, -5),
+        ("Saltitos", "La luz salta 1, 3, 5 y después 2, 4, 6", mv_salto, -10)], [
+        ("Terraza", (255, 130, 30), (255, 60, 100), (60, 200, 170)),
+        ("Piscola", (255, 90, 20), (200, 40, 20), (255, 180, 80)),
+        ("Asadito", (255, 60, 0), (255, 160, 0), (200, 20, 20)),
+        ("Karaoke", (255, 0, 150), (0, 190, 255), (255, 210, 0)),
+        ("Noche de cartas", (0, 170, 80), (255, 60, 50), (255, 200, 70)),
+        ("Cumpleaños", (255, 80, 160), (255, 200, 0), (80, 160, 255)),
+        ("Mojito", (90, 255, 60), (200, 255, 90), (0, 200, 130)),
+        ("Previa", (170, 0, 255), (255, 60, 80), (255, 160, 0)),
+        ("Carrete tranqui", (90, 80, 255), (255, 90, 170), (0, 190, 210)),
+        ("Tutti frutti", (255, 60, 60), (255, 190, 0), (70, 220, 80))]),
+    "Playa y verano": ("Mar, arena y sol bajando", 100, 80, [
+        ("Marea", "El agua sube hasta la 6 y se devuelve", mv_marea, 0),
+        ("Sol en el agua", "Brillitos que aparecen sobre el color", mv_reflejo, 0),
+        ("Brisa", "Un vaivén suave, como palmeras", mv_brisa, 0),
+        ("Rompeola", "La ola corre 1 a 6 y deja espuma", mv_rompeola, 5),
+        ("Horizonte", "Se abre desde el centro hacia los lados", mv_horizonte, 10)], [
+        ("Laguna", (0, 210, 190), (0, 130, 230), (255, 190, 110)),
+        ("Maitencillo", (0, 110, 220), (80, 210, 230), (255, 170, 90)),
+        ("Reñaca a las ocho", (255, 110, 30), (255, 50, 90), (70, 40, 170)),
+        ("Sandía", (255, 40, 80), (255, 110, 110), (40, 200, 90)),
+        ("Piña colada", (255, 205, 50), (255, 150, 40), (160, 240, 150)),
+        ("Arrecife", (0, 230, 200), (255, 95, 80), (60, 80, 255)),
+        ("Palmeras", (30, 190, 80), (0, 160, 160), (255, 150, 50)),
+        ("Fogata en la arena", (255, 80, 0), (255, 150, 20), (30, 40, 150)),
+        ("Agua de noche", (0, 50, 190), (0, 190, 220), (70, 20, 160)),
+        ("Helado de mango", (255, 145, 0), (255, 195, 60), (255, 90, 80))]),
+    "Cena y conversa": ("Para la mesa, calentito y parejo", 85, 65, [
+        ("Candelabro", "Tres velas que tiemblan de a pares", mv_candelabro, 0),
+        ("Sobremesa", "Cambia tan suave que no distrae", mv_sobremesa, 0),
+        ("Burbujas", "Suben chispitas de la 1 a la 6", mv_burbujas, -5),
+        ("Suspiro", "Se enciende y se va de a poco", mv_suspiro, 0),
+        ("Degradado", "Fijo, de un color a otro", mv_degradado, 0)], [
+        ("Trattoria", (255, 120, 40), (220, 50, 30), (255, 175, 90)),
+        ("Sushi bar", (255, 60, 60), (255, 150, 110), (70, 130, 170)),
+        ("Espumante", (255, 190, 100), (255, 215, 150), (255, 155, 90)),
+        ("Viñedo", (170, 20, 80), (255, 120, 50), (110, 30, 110)),
+        ("Aceite de oliva", (200, 190, 40), (255, 170, 50), (110, 160, 50)),
+        ("Especias", (255, 95, 10), (255, 160, 30), (190, 40, 40)),
+        ("Postre", (255, 130, 130), (255, 180, 120), (220, 90, 140)),
+        ("Cafecito", (255, 125, 60), (210, 80, 40), (255, 170, 110)),
+        ("Patio de noche", (255, 150, 60), (40, 110, 120), (255, 110, 40)),
+        ("Quesos y miel", (255, 175, 60), (255, 140, 30), (255, 205, 120))]),
+    "Películas y series": ("La 3 y la 4 bajitas para no tapar la tele", 80, 35, [
+        ("Sala de cine", "Las puntas alumbran, el frente casi nada", mv_pantalla, 0),
+        ("Cambio de escena", "Un color nuevo cada 12 segundos", mv_escena, 0),
+        ("Créditos", "Una luz larga pasa muy lento", mv_creditos, 0),
+        ("Desde la orilla", "Respira de las puntas al centro", mv_orilla, 0),
+        ("Suspenso", "Sube y baja sin aviso", mv_tension, 0)], [
+        ("Terror", (170, 0, 0), (80, 0, 30), (40, 0, 60)),
+        ("Espacio", (30, 40, 220), (110, 40, 220), (0, 120, 210)),
+        ("Romántica", (255, 70, 110), (255, 130, 90), (170, 50, 130)),
+        ("Detectives", (40, 90, 140), (230, 140, 50), (30, 40, 110)),
+        ("Vaqueros", (255, 115, 30), (200, 60, 20), (255, 165, 70)),
+        ("Ciencia ficción", (0, 220, 200), (150, 0, 255), (0, 90, 230)),
+        ("Anime", (255, 100, 190), (90, 170, 255), (190, 120, 255)),
+        ("Misterio", (80, 20, 160), (20, 110, 110), (40, 20, 110)),
+        ("Cabritas", (255, 180, 60), (255, 70, 50), (255, 145, 40)),
+        ("Documental", (30, 160, 90), (40, 120, 190), (170, 180, 70))]),
+    "Para dormir": ("Muy bajito, para ir cerrando los ojos", 70, 22, [
+        ("Arrullo", "Se mece de un lado al otro", mv_arrullo, 0),
+        ("Nube", "Flota entre colores, sin ritmo", mv_nube, 0),
+        ("Una estrellita", "Brilla una sola a la vez", mv_estrellita, 0),
+        ("Ojos pesados", "Sube y baja muy lento, para respirar con ella", mv_ojos, 0),
+        ("Liso", "Fijo, un solo color bajito", mv_liso, 0)], [
+        ("Leche tibia", (255, 170, 100), (255, 200, 150), (255, 140, 70)),
+        ("Pijama rosado", (255, 100, 120), (255, 150, 140), (210, 80, 130)),
+        ("Lavanda seca", (140, 90, 230), (190, 140, 255), (100, 70, 200)),
+        ("Mar de fondo", (20, 70, 190), (30, 140, 190), (50, 50, 170)),
+        ("Última brasa", (255, 50, 0), (255, 95, 20), (170, 25, 0)),
+        ("Manzanilla", (255, 190, 70), (255, 160, 60), (255, 215, 130)),
+        ("Nana azul", (60, 90, 255), (120, 150, 255), (90, 60, 210)),
+        ("Durazno", (255, 130, 80), (255, 100, 95), (255, 170, 120)),
+        ("Pino", (20, 130, 80), (70, 170, 110), (20, 100, 110)),
+        ("Uva", (120, 30, 160), (170, 60, 180), (80, 30, 150))]),
+    "Fiesta en la casa": ("Movido y con color, pero sin flashes", 120, 100, [
+        ("Pista", "Cada luz baila con su color", mv_pista, 0),
+        ("Trencito", "Una cola de luz que da vueltas", mv_tren, 0),
+        ("Rebote", "Va de la 1 a la 6 y rebota", mv_rebote, 0),
+        ("Coro", "Pares e impares se responden", mv_coro, -10),
+        ("Contagio", "Un color nuevo se pega de luz en luz", mv_llenar, 5)], [
+        ("Perreo", (255, 0, 120), (130, 0, 255), (255, 60, 0)),
+        ("Cumbia", (255, 190, 0), (255, 30, 60), (0, 190, 110)),
+        ("Años ochenta", (255, 0, 180), (0, 220, 255), (110, 0, 255)),
+        ("Tropical", (0, 220, 130), (255, 130, 0), (255, 30, 110)),
+        ("Electrónica", (0, 90, 255), (0, 255, 200), (150, 0, 255)),
+        ("Salsa brava", (255, 20, 20), (255, 140, 0), (200, 0, 90)),
+        ("Pop rosado", (255, 60, 170), (255, 150, 210), (170, 70, 255)),
+        ("Lima limón", (150, 255, 0), (255, 230, 0), (0, 210, 90)),
+        ("Azul eléctrico", (0, 40, 255), (0, 180, 255), (90, 0, 255)),
+        ("Última canción", (255, 80, 40), (255, 0, 100), (90, 40, 255))]),
+}
+
+
+def _hacer_mv(fn, pal, sem):
+    def f(i, t):
+        return fn(k_(i), t, pal, sem)
+    return f
+
+
+_amb = {}
+for _a, (_grupo, (_sub, _vel, _bri, _movs, _pals)) in enumerate(AMBIENTES.items()):
+    for _m, (_mov, _desc, _fn, _db) in enumerate(_movs):
+        for _n, (_nom, *_pal) in enumerate(_pals):
+            _r = random.Random(f"{_a}-{_m}-{_n}")       # siempre los mismos valores
+            _clave = f"amb_{_a}_{_m}_{_n}"
+            _luz = sum(max(c) for c in _pal) / 765       # colores oscuros: un poco más de intensidad
+            _amb[_clave] = (f"{_nom} · {_mov}", "", _grupo, _desc,
+                            list(_pal)[:1 if _fn is mv_liso else 2 if _fn in (mv_intercalado, mv_mitades) else 3], _hacer_mv(_fn, _pal, _clave),
+                            0.3 if _fn in (mv_liso, mv_degradado, mv_intercalado, mv_mitades, mv_centro) else 0.1, False)
+            _b = _bri + _db + (1 - _luz) * 25 + _r.choice((-5, 0, 5))
+            AJUSTE_REC[_clave] = (int(round(_vel * _r.uniform(0.75, 1.3) / 5) * 5), int(max(10, min(100, round(_b / 5) * 5))))
+EFECTOS.update(_amb)
+SUB_AMBIENTES = {g: v[0] for g, v in AMBIENTES.items()}
+FIJOS = {k for k, v in _amb.items() if v[6] == 0.3} | {k for k, v in EFECTOS.items() if v[2] == "Para grabar"}
+
+
+def ajuste_recomendado(k):
+    """(velocidad, brillo) con que parte cada efecto."""
+    return AJUSTE_REC.get(k, (100, 100))
+
+
 # ---------- Bluetooth ----------
 def paquete(datos):
     p = bytes(datos) + bytes(19 - len(datos))
