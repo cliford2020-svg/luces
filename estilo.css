@@ -23,9 +23,9 @@ h1{font:400 38px/1.05 var(--titulo);color:var(--arena)}
 @keyframes mar{to{transform:translateX(var(--paso))}}
 
 #aviso{background:#5b2a2a;color:#ffe1d8;border-radius:14px;padding:12px 14px;margin:12px 0;font-size:15px}
-#conexion{display:flex;align-items:center;gap:12px;margin:12px 0}
-#focos{display:flex;gap:6px;flex:1;flex-wrap:wrap}
-.foco{min-width:32px;height:32px;padding:0 7px;border-radius:50px;display:grid;place-items:center;font-size:13px;font-weight:700;background:var(--panel);color:var(--bruma)}
+#conexion{display:flex;align-items:center;gap:8px;margin:12px 0}
+#focos{display:flex;gap:4px;flex:1;flex-wrap:wrap}
+.foco{min-width:28px;height:28px;padding:0 5px;border-radius:50px;display:grid;place-items:center;font-size:13px;font-weight:700;background:var(--panel);color:var(--bruma)}
 .foco.ok{background:var(--sol);color:var(--tinta)}
 #bConectar{background:var(--coral);color:var(--tinta);font-weight:700;border-radius:50px;padding:11px 18px}
 #cargando{color:var(--bruma);font-size:14px;margin-bottom:10px}

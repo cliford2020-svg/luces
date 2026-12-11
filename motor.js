@@ -136,6 +136,11 @@ function avisoSinBluetooth() {
 // ======================= Motor (los mismos efectos de Python) =======================
 let PY = null, py = {};
 async function cargarMotor() {
+  if (!window.loadPyodide) await new Promise((si, no) => {
+    const j = document.createElement('script');
+    j.src = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';
+    j.onload = si; j.onerror = () => no(new Error('sin conexión')); document.head.appendChild(j);
+  });
   const pyodide = await loadPyodide();
   await pyodide.loadPackage('numpy');
   const codigo = await (await fetch('efectos.py?v=' + VERSION)).text();
