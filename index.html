@@ -1,0 +1,448 @@
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Luces">
+<meta name="theme-color" content="#08070d">
+<title>Luces</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",sans-serif;background:#08070d;color:#f4f1ff;
+padding:calc(env(safe-area-inset-top) + 18px) 16px calc(env(safe-area-inset-bottom) + 200px)}
+#glow{position:fixed;inset:-30%;z-index:-1;background:var(--now,radial-gradient(circle at 30% 20%,#3a1466,transparent 55%));
+filter:blur(70px);opacity:.55;transition:background .8s}
+header{display:flex;align-items:center;justify-content:space-between;margin:6px 4px 10px}
+h1{margin:0;font-size:34px;letter-spacing:-.5px;font-weight:800}
+.pill{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:rgba(255,255,255,.08);
+font-size:14px;font-weight:600;max-width:58%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:9px;height:9px;border-radius:50%;background:#555;flex:none} .on .dot{background:#3dff9a;box-shadow:0 0 10px #3dff9a;animation:p 1.6s infinite}
+@keyframes p{50%{opacity:.35}}
+#conexion{display:flex;align-items:center;gap:10px;background:rgba(255,255,255,.06);border-radius:18px;padding:10px 12px;margin:0 0 12px}
+#focos{display:flex;gap:6px;flex:1;flex-wrap:wrap}
+.foco{min-width:28px;height:28px;padding:0 6px;border-radius:10px;display:grid;place-items:center;font-size:12px;font-weight:800;background:rgba(255,255,255,.08);color:#8a83a3}
+.foco.ok{background:#3dff9a22;color:#3dff9a;box-shadow:inset 0 0 0 1px #3dff9a66}
+#bConectar{border:0;border-radius:14px;padding:10px 14px;font:inherit;font-size:14px;font-weight:700;color:#fff;background:linear-gradient(135deg,#7a5cff,#ff4fb8);white-space:nowrap}
+#aviso{display:none;background:#ff4f6b22;border:1px solid #ff4f6b66;color:#ffd0d8;border-radius:16px;padding:12px 14px;font-size:14px;margin-bottom:12px;line-height:1.35}
+#cargando{font-size:13px;color:#a49cc0;margin:0 4px 10px}
+#modos{display:flex;gap:8px;flex-wrap:wrap;margin:0 4px 18px;min-height:8px}
+.chip{font-size:13px;font-weight:600;padding:6px 12px;border-radius:999px;background:rgba(122,92,255,.25);color:#e5ddff}
+section{margin-bottom:26px} h2{margin:0 4px;font-size:21px;font-weight:700} .sub{margin:3px 4px 12px;font-size:13px;color:#a49cc0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.card{position:relative;text-align:left;border-radius:22px;padding:14px;min-height:150px;
+background:rgba(255,255,255,.06);display:flex;flex-direction:column;overflow:hidden;transition:transform .15s,box-shadow .3s;cursor:pointer}
+.card:active{transform:scale(.96)}
+.sw{position:absolute;inset:0 0 auto 0;height:58px;background:var(--g);opacity:.9;-webkit-mask:linear-gradient(#000,transparent);mask:linear-gradient(#000,transparent)}
+.em{position:relative;font-size:28px;margin:2px 0 30px} .nm{position:relative;font-weight:700;font-size:16px;line-height:1.15;padding-right:18px}
+.ds{position:relative;font-size:12px;color:#b5aecd;margin-top:4px;line-height:1.3}
+.tag{position:relative;margin-top:8px;font-size:11px;color:#e7dcff;opacity:.8}
+.fav{position:absolute;right:6px;bottom:6px;font-size:20px;padding:6px;color:#cfc6ea;line-height:1}
+.fav.si{color:#ffd23f;text-shadow:0 0 10px rgba(255,210,63,.6)}
+.card.act{box-shadow:0 0 0 2px #fff,0 10px 40px -6px rgba(255,255,255,.35)}
+.card.act::after{content:"● En vivo";position:absolute;top:12px;right:12px;font-size:11px;font-weight:700;background:rgba(0,0,0,.45);padding:4px 8px;border-radius:999px}
+.corto .card:nth-child(n+7){display:none}
+.mas{width:100%;margin-top:12px;padding:13px;border:0;border-radius:16px;background:rgba(255,255,255,.08);color:#e4dcff;font:inherit;font-size:15px;font-weight:600}
+#dock{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);padding:10px 12px 12px;border-radius:24px;
+background:rgba(22,20,32,.88);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px);box-shadow:0 10px 40px rgba(0,0,0,.6);z-index:5}
+.sl{display:flex;align-items:center;gap:10px;height:38px}
+.sl span{font-size:18px;width:22px;text-align:center} .sl b{width:44px;text-align:right;font-size:13px;color:#d9ccff}
+input[type=range]{-webkit-appearance:none;appearance:none;flex:1;height:38px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:99px;background:linear-gradient(90deg,#2a2440,#ff4fb8,#ffb36b)}
+#velocidad::-webkit-slider-runnable-track{background:linear-gradient(90deg,#2a2440,#7a5cff,#4fd8ff)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;border-radius:50%;background:#fff;margin-top:-9px;box-shadow:0 2px 10px rgba(0,0,0,.5)}
+.btns{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:6px}
+.btns button{height:52px;border:0;border-radius:15px;font:inherit;font-size:14px;font-weight:700;color:#fff;background:rgba(255,255,255,.1)}
+.btns small{display:block;font-size:11px;font-weight:600;margin-top:2px;opacity:.9}
+.btns button.on{background:linear-gradient(135deg,#7a5cff,#ff4fb8)}
+#stop{background:rgba(255,70,90,.28)}
+button:active{transform:scale(.97)}
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9;display:flex;align-items:flex-end}
+#sheet[hidden]{display:none}
+.box{width:100%;padding:20px 16px calc(env(safe-area-inset-bottom) + 18px);border-radius:26px 26px 0 0;background:#17151f}
+.box h3{margin:0 0 4px;font-size:20px} .box p{margin:0 0 14px;color:#a49cc0;font-size:13px}
+.ops{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ops button,.cerrar{height:50px;border:0;border-radius:15px;font:inherit;font-size:15px;font-weight:600;color:#fff;background:rgba(255,255,255,.09)}
+.ops button.sel{background:linear-gradient(135deg,#7a5cff,#ff4fb8)} .ops .full{grid-column:1/-1}
+.cerrar{width:100%;margin-top:10px;background:transparent;color:#a49cc0}
+.etq{font-size:12px;color:#a49cc0;margin:12px 2px 6px;font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+#crear{background:rgba(255,255,255,.05);border-radius:24px;padding:16px 14px}
+#paleta{display:grid;grid-template-columns:repeat(8,1fr);gap:8px}
+.sw2{aspect-ratio:1;border-radius:50%;border:0;box-shadow:inset 0 0 0 2px rgba(255,255,255,.15)}
+.sw2.sel{box-shadow:0 0 0 3px #fff;transform:scale(.9)}
+#elegidos{display:flex;gap:8px;min-height:40px;align-items:center;flex-wrap:wrap}
+#elegidos span{width:34px;height:34px;border-radius:12px;display:grid;place-items:center;font-size:12px;font-weight:800;color:rgba(0,0,0,.6)}
+#elegidos em{color:#a49cc0;font-size:13px}
+#movs .gr{font-size:12px;color:#a49cc0;margin:8px 2px 4px}
+.mv{border:0;border-radius:999px;padding:9px 13px;margin:0 6px 6px 0;font:inherit;font-size:13px;font-weight:600;color:#fff;background:rgba(255,255,255,.09)}
+.mv.sel{background:linear-gradient(135deg,#7a5cff,#ff4fb8)}
+#prenderMio{width:100%;height:52px;margin-top:12px;border:0;border-radius:16px;font:inherit;font-size:16px;font-weight:700;color:#fff;background:linear-gradient(135deg,#ff4fb8,#7a5cff,#4fd8ff)}
+</style></head><body><div id="glow"></div>
+<header><h1>Mis luces</h1><div class="pill" id="pill"><span class="dot"></span><span id="st">Apagado</span></div></header>
+<div id="aviso"></div>
+<div id="conexion"><div id="focos"></div><button id="bConectar">🔌 Conectar</button></div>
+<div id="cargando">⏳ Cargando el motor de efectos… (la primera vez demora un poquito)</div>
+<div id="modos"></div>
+<section id="crear"><h2>🎨 Crea tu efecto</h2><p class="sub">Elige hasta 6 colores (en orden) y cómo se mueven</p>
+  <div class="etq">Colores</div><div id="paleta"></div>
+  <div class="etq">Tus colores <span id="nsel"></span></div><div id="elegidos"></div>
+  <div class="etq">Movimiento</div><div id="movs"></div>
+  <button id="prenderMio">✨ Prender mi efecto</button>
+</section>
+<section id="favs" hidden><h2>⭐ Favoritos</h2><p class="sub">Toca la estrellita de cualquier efecto para guardarlo aquí</p><div class="grid"></div></section>
+<div id="secciones"></div>
+<div id="dock">
+  <div class="sl"><span>☀️</span><input type="range" id="brillo" min="3" max="100"><b id="vb"></b></div>
+  <div class="sl"><span>⏱️</span><input type="range" id="velocidad" min="20" max="300" step="5"><b id="vv"></b></div>
+  <div class="btns"><button id="bAuto">🔀<small>Aleatorio</small></button><button id="bQuieto">⏸️<small>Quieto</small></button><button id="bTemp">⏲️<small>Apagar</small></button><button id="stop">⏹<small>Parar</small></button></div>
+</div>
+<div id="sheet" hidden><div class="box"><h3 id="shT"></h3><p id="shP"></p><div id="shO"></div><button class="cerrar" id="shC">Cerrar</button></div></div>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v) } catch (e) { return d } };
+const guardar = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+// ======================= Bluetooth (Govee) =======================
+const SERVICIO = '00010203-0405-0607-0809-0a0b0c0d1910';
+const CARACT = '00010203-0405-0607-0809-0a0b0c0d2b11';
+// final del nombre Bluetooth -> lugar en el riel (0..5 = Luz 1..6, 6 = tele)
+const NOMBRES = { 'D3BA': 0, '1972': 1, '333E': 2, 'A886': 3, '407E': 4, '72CA': 5, '2642': 6 };
+const NOMBRE_COMPLETO = ['GVH600DD3BA', 'GVH600D1972', 'GVH600D333E', 'GVH600DA886', 'GVH600D407E', 'GVH600D72CA', 'Govee_H605A_2642'];
+function paquete(datos) {
+  const p = new Uint8Array(20); p.set(datos);
+  let x = 0; for (let i = 0; i < 19; i++) x ^= p[i]; p[19] = x; return p;
+}
+const ENCENDER = paquete([0x33, 0x01, 0x01]), APAGAR = paquete([0x33, 0x01, 0x00]);
+const VIVO = paquete([0xAA, 0x01]), BRILLO_MAX = paquete([0x33, 0x04, 0x64]);
+const paquetesColor = (r, g, b) => [paquete([0x33, 0x05, 0x02, r, g, b]), paquete([0x33, 0x05, 0x0D, r, g, b]),
+  paquete([0x33, 0x05, 0x15, 0x01, r, g, b, 0, 0, 0, 0, 0, 0xFF, 0x7F])];
+
+class Luz {
+  constructor(i) { this.i = i; this.dev = null; this.ch = null; this.ultimo = null; this.ocupada = false; this.tPulso = 0; this.tBrillo = 0; this.tEnvio = 0; }
+  get ok() { return !!this.ch }
+  async conectar(dev) {
+    if (this.dev === dev && this.ch) return;
+    this.dev = dev;
+    dev.addEventListener('gattserverdisconnected', () => { this.ch = null; pintaFocos(); setTimeout(() => this.reconectar(), 1500); });
+    await this.reconectar();
+  }
+  async reconectar() {
+    if (!this.dev || this.ch || this.conectando) return;
+    this.conectando = true;
+    try {
+      const srv = await this.dev.gatt.connect();
+      const s = await srv.getPrimaryService(SERVICIO);
+      this.ch = await s.getCharacteristic(CARACT);
+      await this.escribir(ENCENDER); await this.escribir(BRILLO_MAX);
+      this.ultimo = null;
+    } catch (e) { this.ch = null; setTimeout(() => this.reconectar(), 4000); }
+    this.conectando = false; pintaFocos();
+  }
+  escribir(p) { return this.ch.writeValueWithoutResponse ? this.ch.writeValueWithoutResponse(p) : this.ch.writeValue(p); }
+  async mandar(lista) {  // manda paquetes sin pisarse
+    if (!this.ch || this.ocupada) return false;
+    this.ocupada = true;
+    try { for (const p of lista) await this.escribir(p); } catch (e) { }
+    this.ocupada = false; return true;
+  }
+  async poner(r, g, b) {
+    const ahora = performance.now(), clave = r + ',' + g + ',' + b, lista = [];
+    if (clave !== this.ultimo) lista.push(...paquetesColor(r, g, b));
+    if (ahora - this.tPulso > 2000) { lista.push(VIVO); }
+    if (ahora - this.tBrillo > 6000) { lista.push(BRILLO_MAX); }
+    if (!lista.length) return;
+    if (await this.mandar(lista)) {
+      if (clave !== this.ultimo) this.ultimo = clave;
+      if (lista.includes(VIVO)) this.tPulso = ahora;
+      if (lista.includes(BRILLO_MAX)) this.tBrillo = ahora;
+    }
+  }
+}
+const LUCES = [0, 1, 2, 3, 4, 5, 6].map(i => new Luz(i));
+
+function lugarDe(dev) {
+  const n = (dev.name || '').toUpperCase();
+  for (const [fin, i] of Object.entries(NOMBRES)) if (n.endsWith(fin)) return i;
+  return -1;
+}
+async function conectarLuces() {
+  if (!navigator.bluetooth) { avisoSinBluetooth(); return; }
+  // pide las que faltan, una por una (el navegador muestra una lista para elegir)
+  for (let vuelta = 0; vuelta < 7; vuelta++) {
+    const faltan = LUCES.filter(l => !l.ok).map(l => NOMBRE_COMPLETO[l.i]);
+    if (!faltan.length) break;
+    let dev;
+    try {
+      dev = await navigator.bluetooth.requestDevice({
+        filters: faltan.map(n => ({ name: n })).concat([{ namePrefix: 'GVH600D' }, { namePrefix: 'Govee_H605A' }]),
+        optionalServices: [SERVICIO]
+      });
+    } catch (e) { break; }  // la persona cerró la lista
+    const i = lugarDe(dev);
+    if (i >= 0) await LUCES[i].conectar(dev);
+  }
+}
+async function reconectarRecordadas() {
+  if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return;
+  try {
+    const devs = await navigator.bluetooth.getDevices();
+    for (const d of devs) { const i = lugarDe(d); if (i >= 0) await LUCES[i].conectar(d); }
+  } catch (e) { }
+}
+function pintaFocos() {
+  $('focos').innerHTML = LUCES.map(l => `<span class="foco ${l.ok ? 'ok' : ''}">${l.i === 6 ? '📺' : l.i + 1}</span>`).join('');
+  const n = LUCES.filter(l => l.ok).length;
+  $('bConectar').textContent = n === 7 ? '✓ Listas' : '🔌 Conectar';
+}
+function avisoSinBluetooth() {
+  const ios = /iPhone|iPad/.test(navigator.userAgent);
+  $('aviso').style.display = 'block';
+  $('aviso').innerHTML = ios
+    ? '📱 Safari no deja usar Bluetooth. Abre esta página en la app <b>Bluefy</b> (gratis en la App Store) para manejar las luces desde el celu.'
+    : '💻 Este navegador no tiene Bluetooth. Abre esta página en <b>Google Chrome</b>.';
+}
+
+// ======================= Motor (los mismos efectos de Python) =======================
+let PY = null, py = {};
+async function cargarMotor() {
+  const pyodide = await loadPyodide();
+  await pyodide.loadPackage('numpy');
+  const codigo = await (await fetch('efectos.py?v=' + VERSION)).text();
+  pyodide.FS.writeFile('/home/pyodide/efectos.py', codigo);
+  await pyodide.runPythonAsync(`
+import sys, json
+sys.path.insert(0, '/home/pyodide')
+import numpy as np
+import efectos as E
+O = E.Oido(en_vivo=False)
+E.OIDO = O
+
+def cuadro(modo, t, brillo):
+    fn = E.EFECTOS[modo][5]
+    out = []
+    for i in range(7):
+        try:
+            c = fn(i, t)
+        except Exception:
+            c = (0, 0, 0)
+        c = E.escala(c, brillo)
+        out.extend(int(max(0, min(255, x))) for x in c)
+    return out
+
+def rapidez(m):
+    return E.rapidez_modo(m)
+
+def poner_mio(cols_json, mov):
+    cols = [tuple(c) for c in json.loads(cols_json)]
+    E.MIO.update(colores=cols, mov=mov, firma=(tuple(cols), mov), fn=E._fabricar_mio(cols, mov))
+
+def alimentar(a):
+    O.alimentar(a.to_py())
+
+def dj():
+    return json.dumps(E.estado_dj())
+`);
+  for (const n of ['cuadro', 'rapidez', 'poner_mio', 'alimentar', 'dj']) py[n] = pyodide.globals.get(n);
+  PY = pyodide;
+  py.poner_mio(JSON.stringify(MIO.colores), MIO.mov);
+  $('cargando').style.display = 'none';
+}
+
+// ======================= Micrófono =======================
+let audio = null;
+async function encenderMic() {
+  if (audio) { if (audio.ctx.state === 'suspended') audio.ctx.resume(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const fuente = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
+    const paso = Math.max(1, Math.round(ctx.sampleRate / 22050));
+    let buf = new Float32Array(512), n = 0;
+    proc.onaudioprocess = ev => {
+      const x = ev.inputBuffer.getChannelData(0);
+      for (let i = 0; i < x.length; i += paso) {
+        buf[n++] = x[i];
+        if (n === 512) { if (py.alimentar) py.alimentar(buf); buf = new Float32Array(512); n = 0; }
+      }
+    };
+    fuente.connect(proc); proc.connect(ctx.destination);
+    audio = { ctx, stream, proc };
+  } catch (e) {
+    $('aviso').style.display = 'block';
+    $('aviso').textContent = '🎤 No pude usar el micrófono. Revisa que la app tenga permiso de micrófono.';
+  }
+}
+
+// ======================= Estado y bucle de luces =======================
+const VERSION = '1';
+let D = null;                       // datos.json
+let ACT = null, AUTO = null, FIN_TEMP = 0;
+let BRILLO = guardado('brillo', 100), VEL = guardado('vel', 100), QUIETO = guardado('quieto', false);
+let MIO = guardado('mio', { colores: [[255, 80, 150], [120, 80, 255], [255, 150, 60]], mov: 'Ola' });
+let tBase = 0, tRef = performance.now();
+function tiempo() {
+  if (QUIETO) return tBase;
+  const rap = PY && ACT ? py.rapidez(ACT) : 1;
+  return tBase + (performance.now() - tRef) / 1000 * VEL / 100 * rap;
+}
+function rebase() { tBase = tiempo(); tRef = performance.now(); }
+
+function prender(k) {
+  ACT = k; tBase = 0; tRef = performance.now(); guardar('ultimo', k);
+  if (D.efectos[k] && D.efectos[k][5]) encenderMic();
+  pinta(k);
+}
+function parar() { ACT = null; AUTO = null; pinta(null); pintaModos(); }
+async function apagarTodo() {
+  parar();
+  for (const l of LUCES) if (l.ok) { l.ultimo = null; await l.mandar([APAGAR]); }
+}
+
+setInterval(() => {
+  if (!PY || !ACT || !D.efectos[ACT]) return;
+  const cuadroSeg = Math.max(0.04, Math.min(0.3, D.efectos[ACT][6] || 0.1));
+  let cols = null;
+  const ahora = performance.now();
+  for (const l of LUCES) {
+    if (!l.ok || l.ocupada) continue;
+    const espera = l.i === 6 ? Math.max(250, cuadroSeg * 1000) : cuadroSeg * 1000;
+    if (ahora - l.tEnvio < espera) continue;
+    if (!cols) { const p = py.cuadro(ACT, tiempo(), BRILLO / 100); cols = p.toJs(); p.destroy(); }
+    l.tEnvio = ahora;
+    l.poner(cols[l.i * 3], cols[l.i * 3 + 1], cols[l.i * 3 + 2]);
+  }
+}, 20);
+
+// aleatorio y temporizador
+setInterval(() => {
+  const ahora = Date.now();
+  if (FIN_TEMP && ahora >= FIN_TEMP) { FIN_TEMP = 0; apagarTodo(); }
+  if (AUTO && ahora >= AUTO.prox) {
+    const l = D.tipos[AUTO.tipo][1].filter(k => k !== ACT);
+    prender(l[Math.floor(Math.random() * l.length)]);
+    AUTO.prox = ahora + AUTO.cada * 60000;
+  }
+  pintaModos();
+}, 1000);
+
+// ======================= Página =======================
+function pinta(k) {
+  document.querySelectorAll('.card').forEach(c => c.classList.toggle('act', c.dataset.k === k));
+  $('pill').classList.toggle('on', !!k);
+  const e = k && D.efectos[k];
+  $('st').textContent = e ? e[1] + ' ' + e[0] : 'Apagado';
+  $('glow').style.setProperty('--now', e ? e[4] : '');
+}
+let DJ = null;
+function pintaModos() {
+  let h = '';
+  if (AUTO) h += `<span class="chip">🔀 ${D.tipos[AUTO.tipo][0]} cada ${AUTO.cada} min</span>`;
+  if (FIN_TEMP) { const m = Math.ceil((FIN_TEMP - Date.now()) / 60000); h += `<span class="chip">⏲️ Se apaga en ${m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min'}</span>`; }
+  if (DJ && ACT && D.efectos[ACT][5]) {
+    const em = { 'tranquila': '🌙 Tranquila', 'buena onda': '😎 Buena onda', 'fiesta': '🔥 Fiesta' }[DJ.animo] || DJ.animo;
+    h += `<span class="chip">🎧 Escucho: ${em}${DJ.bpm ? ' · ' + DJ.bpm + ' BPM' : ''}${ACT.startsWith('dj') ? ' · ' + DJ.estilo : ''}</span>`;
+  }
+  $('modos').innerHTML = h;
+  $('bAuto').classList.toggle('on', !!AUTO); $('bTemp').classList.toggle('on', !!FIN_TEMP); $('bQuieto').classList.toggle('on', QUIETO);
+}
+setInterval(() => { if (PY && ACT && D.efectos[ACT][5]) { DJ = JSON.parse(py.dj()); } else DJ = null; }, 1500);
+
+function esc(s) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function tarjeta(k, e) {
+  return `<div class="card" data-k="${k}" style="--g:${e[4]}"><span class="sw"></span><span class="em">${e[1]}</span>` +
+    `<span class="nm">${esc(e[0])}</span><span class="ds">${esc(e[3])}</span>${e[5] ? '<span class="tag">🎤 micrófono</span>' : ''}` +
+    `<span class="fav" data-k="${k}">☆</span></div>`;
+}
+function armarSecciones() {
+  let h = '';
+  for (const [g, sub] of D.grupos) {
+    const ks = Object.keys(D.efectos).filter(k => D.efectos[k][2] === g);
+    const mas = ks.length > 6 ? `<button class="mas">Ver los ${ks.length} efectos ⌄</button>` : '';
+    h += `<section class="${mas ? 'corto' : ''}"><h2>${g}</h2><p class="sub">${sub} · ${ks.length}</p><div class="grid">${ks.map(k => tarjeta(k, D.efectos[k])).join('')}</div>${mas}</section>`;
+  }
+  $('secciones').innerHTML = h;
+  document.querySelectorAll('.mas').forEach(b => b.onclick = () => {
+    const c = b.parentElement.classList.toggle('corto');
+    b.textContent = c ? b.textContent.replace('Ocultar', 'Ver los').replace('⌃', '⌄') : b.textContent.replace('Ver los', 'Ocultar').replace('⌄', '⌃');
+  });
+}
+let FAV = guardado('fav', []);
+function pintaFav() {
+  document.querySelectorAll('.fav').forEach(f => { const s = FAV.includes(f.dataset.k); f.classList.toggle('si', s); f.textContent = s ? '★' : '☆'; });
+  const g = $('favs').querySelector('.grid'); g.innerHTML = '';
+  FAV.forEach(k => { const c = document.querySelector('#secciones .card[data-k="' + k + '"]'); if (c) g.appendChild(c.cloneNode(true)); });
+  $('favs').hidden = !FAV.length; pinta(ACT);
+}
+document.addEventListener('click', e => {
+  const f = e.target.closest('.fav');
+  if (f) { e.stopPropagation(); const k = f.dataset.k; FAV = FAV.includes(k) ? FAV.filter(x => x !== k) : [...FAV, k]; guardar('fav', FAV); pintaFav(); return; }
+  const c = e.target.closest('.card');
+  if (c) { AUTO = null; prender(c.dataset.k); pintaModos(); }
+});
+$('stop').onclick = parar;
+$('bConectar').onclick = conectarLuces;
+$('bQuieto').onclick = () => { rebase(); QUIETO = !QUIETO; tRef = performance.now(); guardar('quieto', QUIETO); pintaModos(); };
+function deslizador(id, out, set) {
+  const el = $(id); el.oninput = () => { $(out).textContent = el.value + '%'; set(+el.value); };
+}
+$('brillo').value = BRILLO; $('vb').textContent = BRILLO + '%';
+$('velocidad').value = VEL; $('vv').textContent = VEL + '%';
+deslizador('brillo', 'vb', v => { BRILLO = v; guardar('brillo', v); });
+deslizador('velocidad', 'vv', v => { rebase(); VEL = v; guardar('vel', v); });
+
+function hoja(t, p, html) { $('shT').textContent = t; $('shP').textContent = p; $('shO').innerHTML = html; $('sheet').hidden = false; }
+$('shC').onclick = () => $('sheet').hidden = true;
+$('sheet').onclick = e => { if (e.target.id === 'sheet') $('sheet').hidden = true; };
+let selTipo = 'tranquilo';
+$('bAuto').onclick = () => {
+  let h = '<div class="etq">Qué efectos</div><div class="ops">' + Object.entries(D.tipos).map(([k, v]) => `<button data-t="${k}" class="${k === selTipo ? 'sel' : ''}">${v[0]}</button>`).join('') + '</div>';
+  h += '<div class="etq">Cambiar cada</div><div class="ops">' + [1, 3, 5, 10].map(m => `<button data-m="${m}">${m} min</button>`).join('') + '</div>';
+  if (AUTO) h += '<div class="ops" style="margin-top:8px"><button class="full" data-off="1">Desactivar aleatorio</button></div>';
+  hoja('🔀 Modo aleatorio', 'Va cambiando solo de efecto, al azar.', h);
+  $('shO').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.t) { selTipo = b.dataset.t; $('shO').querySelectorAll('[data-t]').forEach(x => x.classList.toggle('sel', x === b)); }
+    if (b.dataset.m) { AUTO = { tipo: selTipo, cada: +b.dataset.m, prox: 0 }; $('sheet').hidden = true; }
+    if (b.dataset.off) { AUTO = null; $('sheet').hidden = true; }
+    pintaModos();
+  };
+};
+$('bTemp').onclick = () => {
+  let h = '<div class="ops">' + [[15, '15 min'], [30, '30 min'], [60, '1 hora'], [90, '1 h 30'], [120, '2 horas'], [180, '3 horas']].map(([m, n]) => `<button data-m="${m}">${n}</button>`).join('');
+  if (FIN_TEMP) h += '<button class="full" data-m="0">Cancelar temporizador</button>';
+  hoja('⏲️ Apagar las luces en…', 'Las luces se apagan solas cuando se acabe el tiempo. Deja esta página abierta.', h + '</div>');
+  $('shO').onclick = e => { const b = e.target.closest('button'); if (!b) return; FIN_TEMP = +b.dataset.m ? Date.now() + b.dataset.m * 60000 : 0; $('sheet').hidden = true; pintaModos(); };
+};
+
+// creador
+const COLS = ['ff0000', 'ff3c00', 'ff7800', 'ffb400', 'ffe600', 'b4ff00', '00ff3c', '00ffa0', '00e6ff', '0096ff', '0028ff', '5a00ff', '9600ff', 'd200ff', 'ff00c8', 'ff0078',
+  'ffffff', 'ffb4c8', 'ffc8a0', 'fff0a0', 'b4ffc8', 'a0e6ff', 'c8b4ff', 'ffa0e6'];
+const hx = c => c.map(x => x.toString(16).padStart(2, '0')).join('');
+const dehx = h => [0, 2, 4].map(j => parseInt(h.slice(j, j + 2), 16));
+let SEL = MIO.colores.map(hx);
+function pintaCrear() {
+  $('paleta').innerHTML = COLS.map(c => `<button class="sw2 ${SEL.includes(c) ? 'sel' : ''}" data-c="${c}" style="background:#${c}"></button>`).join('');
+  $('elegidos').innerHTML = SEL.length ? SEL.map((c, i) => `<span style="background:#${c}">${i + 1}</span>`).join('') : '<em>Toca colores de arriba</em>';
+  $('nsel').textContent = '(' + SEL.length + '/6)';
+  $('movs').innerHTML = Object.entries(D.movs).map(([g, l]) => `<div class="gr">${g}</div>` + l.map(m => `<button class="mv ${m === MIO.mov ? 'sel' : ''}" data-m="${m}">${m}</button>`).join('')).join('');
+}
+$('paleta').onclick = e => { const b = e.target.closest('.sw2'); if (!b) return; const c = b.dataset.c; SEL = SEL.includes(c) ? SEL.filter(x => x !== c) : (SEL.length < 6 ? [...SEL, c] : SEL); pintaCrear(); };
+$('movs').onclick = e => { const b = e.target.closest('.mv'); if (!b) return; MIO.mov = b.dataset.m; pintaCrear(); };
+$('prenderMio').onclick = () => {
+  if (!SEL.length) return;
+  MIO.colores = SEL.map(dehx); guardar('mio', MIO);
+  if (PY) py.poner_mio(JSON.stringify(MIO.colores), MIO.mov);
+  AUTO = null; prender('mi_efecto'); pintaModos();
+};
+
+// arranque
+(async () => {
+  D = await (await fetch('datos.json?v=' + VERSION)).json();
+  armarSecciones(); pintaCrear(); pintaFav(); pintaFocos(); pintaModos();
+  if (!navigator.bluetooth) avisoSinBluetooth();
+  reconectarRecordadas();
+  try { await cargarMotor(); } catch (e) { $('cargando').textContent = '⚠️ No pude cargar el motor: ' + e; }
+})();
+</script></body></html>

@@ -1,0 +1,2434 @@
+"""Motor de efectos para las 6 luces del círculo + la luz de la tele (Bluetooth Govee).
+
+Queda SIEMPRE conectado a las luces y cambia de efecto al instante leyendo modo.txt
+(lo escribe control_luces.py, la página del celular).
+Uso directo:  python3 efectos.py <efecto>"""
+import asyncio, builtins, colorsys, math, os, random, sys, time
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+ARCHIVO_MODO = os.path.join(AQUI, "modo.txt")
+_LOG = open(os.path.join(AQUI, "efectos.log"), "w")
+
+
+def print(*a, **k):  # también guarda todo en efectos.log
+    builtins.print(*a, **k)
+    _LOG.write(time.strftime("%H:%M:%S ") + " ".join(str(x) for x in a) + "\n")
+    _LOG.flush()
+
+
+CHAR = "00010203-0405-0607-0809-0a0b0c0d2b11"
+SERVICIO = "00010203-0405-0607-0809-0a0b0c0d1910"
+
+# Luces en el orden del círculo (Luz 1..6 de la app Casa) y la tele
+CIRCULO = [
+    ("Luz 1", "CB627D97-8F0D-5002-86E8-C52577DB9071"),  # GVH600DD3BA
+    ("Luz 2", "A1F5FD76-5C5B-29E6-0B47-A6A1FC9B4B7D"),  # GVH600D1972
+    ("Luz 3", "C8B484D4-8F80-99FE-9DD0-336435FD3F40"),  # GVH600D333E
+    ("Luz 4", "78BE060E-17BE-6151-8C36-1397B208B086"),  # GVH600DA886
+    ("Luz 5", "5215E15F-3FE5-DF20-22DC-C02480C33301"),  # GVH600D407E
+    ("Luz 6", "82CEA9A7-4BAC-6295-354F-51040BE9A84D"),  # GVH600D72CA
+]
+TELE = ("Tele", "7D78F303-E4B3-715D-198B-25DA2E1B5D96")  # Govee_H605A_2642
+N = 6
+TV = 6  # "lugar" de la tele
+
+# ---------- colores ----------
+NEGRO, BLANCO = (0, 0, 0), (255, 255, 255)
+ROJO, ROSADO, MAGENTA = (255, 0, 0), (255, 0, 120), (255, 0, 200)
+AZUL, CELESTE, VIOLETA, MORADO = (0, 40, 255), (0, 220, 255), (150, 0, 255), (110, 0, 255)
+NARANJO, AMBAR, CORAL, DORADO = (255, 80, 0), (255, 120, 10), (255, 70, 50), (255, 150, 0)
+TURQUESA, VERDE_AGUA, VERDE, LIMA = (0, 220, 190), (0, 255, 150), (0, 255, 40), (140, 255, 0)
+ATARDECER = [NARANJO, (255, 20, 110), (140, 0, 255)]
+VIVOS = [ROJO, ROSADO, MAGENTA, VIOLETA, AZUL, CELESTE, TURQUESA, VERDE, LIMA, DORADO, NARANJO]
+
+
+def suave(x):
+    x = max(0.0, min(1.0, x))
+    return x * x * (3 - 2 * x)
+
+
+def mezcla(pos, paleta):
+    n = len(paleta)
+    x = (pos % 1.0) * n
+    i = int(x)
+    f = suave(x - i)
+    a, b = paleta[i % n], paleta[(i + 1) % n]
+    return tuple(int(a[k] + (b[k] - a[k]) * f) for k in range(3))
+
+
+def entre(a, b, f):
+    f = max(0.0, min(1.0, f))
+    return tuple(int(a[k] + (b[k] - a[k]) * f) for k in range(3))
+
+
+def escala(c, b):
+    b = max(0.0, min(1.0, b))
+    return tuple(int(x * b) for x in c)
+
+
+def hsv(h, s=1.0, v=1.0):
+    r, g, b = colorsys.hsv_to_rgb(h % 1.0, max(0.0, min(1.0, s)), max(0.0, min(1.0, v)))
+    return (int(r * 255), int(g * 255), int(b * 255))
+
+
+def onda(t, periodo, i, desfase=1 / 6):
+    """0..1, una ola que da la vuelta al círculo."""
+    return 0.5 + 0.5 * math.sin(2 * math.pi * (t / periodo - i * desfase))
+
+
+def azar(*semilla):
+    return random.Random(hash(semilla) & 0xFFFFFFFF)
+
+
+def k_(i):
+    """La tele se comporta como la luz del frente (4)."""
+    return 3 if i == TV else i
+
+
+# ---------- micrófono (para los efectos con música) ----------
+class Oido:
+    def __init__(self, en_vivo=True):
+        """en_vivo=False: no abre el micrófono; el navegador le pasa el sonido con alimentar()."""
+        import numpy as np
+        self.np = np
+        self.energia = 0.0    # 0..1 rápida (sigue cada golpe)
+        self.lenta = 0.0      # 0..1 suavizada
+        self.pico = 0.01
+        self.piso = 0.002
+        self.prom = 1e-4
+        self.golpes = 0
+        self.t_golpe = 0.0
+        self.historia = []    # horas de los últimos golpes
+        self.ventana = np.hanning(512)
+        self.bajo = 0.0
+        self.b_piso, self.b_pico, self.b_prom = 1e-3, 1e-2, 1e-3
+        # para el DJ: ritmo (BPM), agudos, qué tan "brillante" suena y el ánimo de la canción
+        self.largo = 0.0          # energía promedio de los últimos ~10 s
+        self.agudo = 0.0          # platillos / hi-hats (0..1)
+        self.a_piso, self.a_pico = 1e-3, 1e-2
+        self.centro = 0.3         # 0 = sonido grave/oscuro, 1 = brillante
+        self.golpes_largos = []   # horas de los últimos 32 golpes, para calcular el BPM
+        self.t_drop = 0.0
+        if en_vivo:
+            import sounddevice as sd
+            self.stream = sd.InputStream(channels=1, samplerate=22050, blocksize=512, callback=self._cb)
+            self.stream.start()
+
+    def alimentar(self, muestras):
+        x = self.np.asarray(muestras, dtype=self.np.float32).reshape(-1, 1)
+        self._cb(x, len(x), None, None)
+
+    def _cb(self, datos, frames, t, status):
+        np = self.np
+        x = datos[:, 0]
+        e = float(np.sqrt(np.mean(x ** 2)))
+        # volumen general (para el brillo)
+        self.piso = e if e < self.piso else self.piso + (e - self.piso) * 0.0008
+        self.pico = max(e, self.pico * 0.9994, self.piso * 2 + 0.003)
+        n = (e - self.piso) / max(1e-6, self.pico - self.piso)
+        n = max(0.0, min(1.0, n)) ** 0.7
+        self.energia = max(n, self.energia * 0.85)
+        self.lenta = 0.96 * self.lenta + 0.04 * n
+        # bajo (40-170 Hz): es lo que marca el ritmo
+        espectro = np.abs(np.fft.rfft(x * self.ventana))
+        b = float(espectro[1:5].sum())
+        self.b_piso = b if b < self.b_piso else self.b_piso + (b - self.b_piso) * 0.0008
+        self.b_pico = max(b, self.b_pico * 0.9993, self.b_piso * 2 + 1e-3)
+        nb = max(0.0, min(1.0, (b - self.b_piso) / max(1e-6, self.b_pico - self.b_piso)))
+        self.bajo = max(nb, self.bajo * 0.82)
+        ahora = time.time()
+        if b > 1.5 * self.b_prom and nb > 0.4 and ahora - self.t_golpe > 0.2:
+            self.golpes += 1
+            self.t_golpe = ahora
+            self.historia = (self.historia + [ahora])[-10:]
+            self.golpes_largos = (self.golpes_largos + [ahora])[-32:]
+        self.b_prom = 0.9 * self.b_prom + 0.1 * b
+        # agudos (3-8 kHz) y brillo del sonido
+        a = float(espectro[70:186].sum())
+        self.a_piso = a if a < self.a_piso else self.a_piso + (a - self.a_piso) * 0.0008
+        self.a_pico = max(a, self.a_pico * 0.9993, self.a_piso * 2 + 1e-3)
+        na = max(0.0, min(1.0, (a - self.a_piso) / max(1e-6, self.a_pico - self.a_piso)))
+        self.agudo = max(na, self.agudo * 0.75)
+        tot = float(espectro[1:200].sum())
+        if tot > 1e-6 and n > 0.05:
+            c = float((espectro[1:200] * np.arange(1, 200)).sum() / tot) / 60.0
+            self.centro = 0.995 * self.centro + 0.005 * max(0.0, min(1.0, c))
+        antes = self.largo
+        self.largo = 0.997 * self.largo + 0.003 * n
+        # "drop": de repente suena mucho más fuerte que el promedio
+        if self.lenta > 0.6 and antes < 0.35 and ahora - self.t_drop > 8:
+            self.t_drop = ahora
+
+    def bpm(self):
+        g = [x for x in self.golpes_largos if time.time() - x < 12]
+        if len(g) < 6:
+            return 0
+        d = sorted(b - a for a, b in zip(g, g[1:]))
+        m = d[len(d) // 2]
+        if m <= 0:
+            return 0
+        v = 60 / m
+        while v < 70:
+            v *= 2
+        while v > 180:
+            v /= 2
+        return int(v)
+
+    def animo(self):
+        """tranquila / buena onda / fiesta, según volumen, ritmo y brillo del sonido."""
+        if self.largo < 0.06:
+            return "silencio"
+        bpm = self.bpm()
+        puntos = self.largo * 2 + (bpm - 90) / 60 * (1 if bpm else 0) + (self.centro - 0.3)
+        if puntos < 0.55:
+            return "tranquila"
+        if puntos < 1.1:
+            return "buena onda"
+        return "fiesta"
+
+    def desde_golpe(self):
+        return time.time() - self.t_golpe
+
+
+class SinOido:  # por si el micrófono no está disponible
+    energia = lenta = bajo = largo = agudo = 0.0
+    centro = 0.3
+    golpes = 0
+    t_drop = 0.0
+    historia = []
+
+    def bpm(self):
+        return 0
+
+    def animo(self):
+        return "silencio"
+
+    def desde_golpe(self):
+        return 99.0
+
+
+OIDO = SinOido()
+
+# ======================================================================
+#  EFECTOS:  f(i, t) -> (r, g, b)     i = 0..5 luces del círculo, 6 = tele
+# ======================================================================
+
+
+# ---------------- Chill ----------------
+def e_noche(i, t):
+    pal = [VIOLETA, MAGENTA, (255, 0, 40), AZUL]
+    if i == TV:
+        return mezcla(t / 60 + 0.5, pal)
+    return escala(mezcla(t / 60 + i * 0.1, pal), 0.7 + 0.3 * onda(t, 14, i))
+
+
+def e_viola(i, t):
+    return (255, 0, 90) if i == TV else (VIOLETA if i % 2 == 0 else (255, 0, 170))
+
+
+def e_lofi(i, t):
+    return mezcla(t / 120 + k_(i) * 0.08, [(255, 60, 160), (160, 40, 255), (60, 80, 255), (255, 90, 120)])
+
+
+def e_lava(i, t):
+    k = k_(i)
+    pos = 0.5 + 0.25 * math.sin(t * 0.13 + k * 1.7) + 0.25 * math.sin(t * 0.07 + k * 0.9)
+    return escala(mezcla(pos, [(255, 60, 0), (255, 0, 120), (140, 0, 255), (255, 0, 60)]), 0.75 + 0.25 * math.sin(t * 0.3 + k))
+
+
+def e_galaxia(i, t):
+    k = k_(i)
+    base = mezcla(t / 70 + k * 0.13, [(40, 0, 160), (120, 0, 255), (0, 30, 200), (200, 0, 160)])
+    chispa = azar("gal", int(t / 0.25), k).random() < 0.04
+    return BLANCO if chispa else escala(base, 0.55 + 0.35 * onda(t, 11, k))
+
+
+# ---------------- Pololo ----------------
+def e_romantico(i, t):
+    k = k_(i)
+    return escala(mezcla(t / 40 + k * 0.12, [(255, 0, 30), (255, 0, 110), (200, 0, 60)]), 0.35 + 0.25 * onda(t, 10, k))
+
+
+def e_velas(i, t):
+    k = k_(i) + 0.37
+    v = 0.4 + 0.12 * math.sin(t * 6.1 + k * 2.3) + 0.08 * math.sin(t * 11.7 + k * 4.1) + 0.05 * math.sin(t * 23 + k)
+    return escala(entre((255, 60, 0), (255, 120, 20), 0.5 + 0.5 * math.sin(t * 0.9 + k)), v)
+
+
+def e_corazon(i, t):
+    f = (t % 1.1) / 1.1
+    lat = max(math.exp(-((f - 0.0) / 0.06) ** 2), 0.75 * math.exp(-((f - 0.22) / 0.06) ** 2))
+    c = (255, 0, 40) if k_(i) % 2 == 0 else (255, 0, 120)
+    return escala(c, 0.18 + 0.82 * lat)
+
+
+def e_algodon(i, t):
+    return mezcla(t / 50 + k_(i) * 0.1, [(255, 120, 200), (190, 140, 255), (120, 190, 255), (255, 160, 220)])
+
+
+def e_rosa_oro(i, t):
+    return escala(mezcla(t / 60 + k_(i) * 0.1, [(255, 90, 120), (255, 150, 60), (255, 60, 150)]), 0.55 + 0.25 * onda(t, 12, k_(i)))
+
+
+# ---------------- Amigos ----------------
+def e_arcoiris(i, t):
+    return hsv(t / 40 + k_(i) / 6)
+
+
+def e_previa(i, t):
+    return mezcla(t / 8 + k_(i) / 6, [(255, 0, 150), (255, 110, 0), (0, 220, 200), (140, 0, 255), (255, 210, 0)])
+
+
+def e_confeti(i, t):
+    k = k_(i)
+    dur = 2.2 + 0.4 * k
+    seg = int((t + k * 0.7) / dur)
+    f = ((t + k * 0.7) % dur) / dur
+    a = azar("conf", seg, k).choice(VIVOS)
+    b = azar("conf", seg + 1, k).choice(VIVOS)
+    return entre(a, b, (f - 0.7) / 0.3)
+
+
+def e_carnaval(i, t):
+    pal = [(255, 0, 100), (255, 200, 0), (0, 200, 255), (0, 255, 80), (170, 0, 255)]
+    paso = int(t / 1.2)
+    f = (t % 1.2) / 1.2
+    return entre(pal[(paso + k_(i)) % 5], pal[(paso + 1 + k_(i)) % 5], (f - 0.6) / 0.4)
+
+
+# ---------------- Naturaleza ----------------
+def e_bosque(i, t):
+    k = k_(i)
+    hoja = mezcla(t / 45 + k * 0.15, [(0, 120, 20), (40, 200, 0), (0, 160, 60), (90, 210, 0)])
+    sol = max(0.0, math.sin(t * 0.37 + k * 2.2) * math.sin(t * 0.21 + k * 1.3))
+    return entre(hoja, (255, 200, 60), sol * 0.7)
+
+
+def e_lluvia(i, t):
+    k = k_(i)
+    base = (0, 20, 90)
+    paso = 0.15
+    s = int(t / paso)
+    b = 0.0
+    for atras in range(6):
+        if azar("lluvia", s - atras, k).random() < 0.09:
+            b = max(b, 1.0 - (t - (s - atras) * paso) / 0.9)
+    return entre(base, (150, 200, 255), b)
+
+
+def e_tormenta(i, t):
+    k = k_(i)
+    base = escala(mezcla(t / 30 + k * 0.1, [(0, 10, 70), (30, 0, 90), (0, 30, 110)]), 0.7)
+    ventana = int(t / 7)
+    r = azar("rayo", ventana)
+    inicio = ventana * 7 + r.uniform(0.5, 5.5)
+    d = t - inicio
+    if 0 <= d < 0.6 and r.random() < 0.9:
+        toca = azar("rayo", ventana, k).random() < 0.75
+        if toca:
+            if d < 0.07 or 0.14 < d < 0.22:
+                return BLANCO
+            if d >= 0.22:
+                return entre((200, 210, 255), base, (d - 0.22) / 0.38)
+    return base
+
+
+def e_aurora(i, t):
+    k = k_(i)
+    b = 0.55 + 0.45 * (0.5 + 0.5 * math.sin(t * 0.5 + k * 1.3)) * (0.6 + 0.4 * math.sin(t * 0.23 + k))
+    return escala(mezcla(t / 40 + k * 0.12, [(0, 255, 120), (0, 180, 255), (140, 0, 255), (0, 255, 190)]), b)
+
+
+def e_fogata(i, t):
+    k = 3.5 if i == TV else i
+    v = 0.55 + 0.25 * math.sin(t * 7.3 + k * 2.1) + 0.15 * math.sin(t * 13.1 + k * 5.7) + 0.05 * math.sin(t * 29 + k)
+    return escala(entre((255, 40, 0), (255, 130, 15), 0.5 + 0.5 * math.sin(t * 1.7 + k * 3.1)), v)
+
+
+def e_oceano(i, t):
+    k = k_(i)
+    return escala(mezcla(t / 60 + k * 0.08, [(0, 30, 160), (0, 120, 200), (0, 60, 255), (0, 170, 170)]), 0.5 + 0.4 * suave(onda(t, 12, k)))
+
+
+# ---------------- Playa ----------------
+def e_playa(i, t):
+    pal = [TURQUESA, (0, 110, 255), TURQUESA, VERDE_AGUA]
+    if i == TV:
+        return mezcla(t / 50, pal)
+    return escala(mezcla(t / 50 + i * 0.05, pal), 0.45 + 0.55 * suave(onda(t, 7, i)))
+
+
+def e_playa_atardecer(i, t):
+    pal = [CORAL, (255, 20, 120), NARANJO, (0, 170, 255)]
+    if i == TV:
+        return mezcla(t / 45 + 0.5, pal)
+    return escala(mezcla(t / 45 + i * 0.09, pal), 0.6 + 0.4 * suave(onda(t, 9, i)))
+
+
+def e_tropical(i, t):
+    return mezcla(t / 25 + k_(i) / 6, [(255, 0, 150), (255, 120, 0), (0, 230, 200), (255, 220, 0)])
+
+
+# ---------------- Atardecer ----------------
+def e_ola(i, t):
+    return mezcla(-t / 6 + (0.5 if i == TV else i / N), ATARDECER)
+
+
+def e_cometa(i, t):
+    paso_s, apagado = 0.35, 0.9
+    if i == TV:
+        return escala(ATARDECER[(int(t / paso_s) // N) % 3], 0.5)
+    paso = int(t / paso_s)
+    ultimo = paso - ((paso - i) % N)
+    b = max(0.0, 1.0 - (t - ultimo * paso_s) / apagado)
+    return escala(ATARDECER[(ultimo // N) % 3], b * b)
+
+
+def e_golden(i, t):
+    return mezcla(t / 80 + k_(i) * 0.07, [(255, 120, 0), (255, 70, 40), (255, 150, 30), (255, 50, 90)])
+
+
+def e_atardecer_fijo(i, t):
+    return (255, 30, 90) if i == TV else mezcla(i / N * 0.67, ATARDECER)
+
+
+# ---------------- Fiesta ----------------
+def e_rave(i, t):
+    golpe = int(t / 0.22)
+    patron = random.Random(golpe // 16 * 31).randrange(7)
+    g = golpe % 16
+    k = k_(i)
+    if patron == 0:
+        return BLANCO if k == g % N else NEGRO
+    if patron == 1:
+        return ROJO if (k + g) % 2 else BLANCO
+    if patron == 2:
+        return (BLANCO, NEGRO, ROJO, NEGRO)[g % 4]
+    if patron == 3:
+        return random.Random(golpe * 97 + k).choice([ROJO, BLANCO, ROSADO, AZUL, NEGRO, NEGRO])
+    if patron == 4:
+        return ROJO if (k + g) % N < 3 else AZUL
+    if patron == 5:
+        return (ROSADO, BLANCO, AZUL, ROJO)[g // 4 % 4] if (k - g) % 3 == 0 else NEGRO
+    lleno = g % (N + 2)
+    if lleno >= N:
+        return BLANCO if lleno == N else MORADO
+    return ROJO if k <= lleno else NEGRO
+
+
+def e_locura(i, t):
+    """Apagón → desordenadas → 1,2,3,4,5,6 → desordenadas → flashes → se llena → apagón → estrobo."""
+    k = k_(i)
+    ciclo = int(t / 12)
+    f = t % 12
+    col = azar("loc", ciclo).choice([ROJO, MAGENTA, AZUL, VIOLETA, CELESTE])
+    if f < 0.6 or 9.8 <= f < 10.4:
+        return NEGRO
+    if f < 3.0:
+        s = int(t / 0.12)
+        r = azar("loc1", s, k)
+        return r.choice([col, BLANCO, ROSADO, AZUL]) if r.random() < 0.45 else NEGRO
+    if f < 4.8:
+        return BLANCO if k == int((f - 3.0) / 0.3) else NEGRO
+    if f < 7.0:
+        s = int(t / 0.08)
+        r = azar("loc2", s, k)
+        return r.choice([col, BLANCO, ROJO, CELESTE]) if r.random() < 0.4 else NEGRO
+    if f < 8.0:
+        return (col, BLANCO, NEGRO)[int(f / 0.12) % 3]
+    if f < 9.8:
+        return col if k <= int((f - 8.0) / 0.3) else NEGRO
+    return BLANCO if int(f / 0.07) % 2 == 0 else NEGRO
+
+
+def e_neon_club(i, t):
+    golpe = t / (60 / 124)
+    g, fr = int(golpe), golpe - int(golpe)
+    return escala(MAGENTA if (k_(i) + g) % N < 3 else CELESTE, 1.0 - 0.65 * fr)
+
+
+def e_sicodelico(i, t):
+    tt = t + 2.5 * math.sin(t * 0.25)
+    m = int(t / 9) % 4
+    j = k_(i)
+    a = j / 6
+    if m == 0:
+        return hsv(tt * 0.45 + a)
+    if m == 1:
+        return hsv(tt * 0.3 + a * (1 + 1.5 * math.sin(t * 0.8)))
+    if m == 2:
+        d = min(j, 6 - j)
+        return hsv(tt * 0.35 + d * 0.22, 1, 0.65 + 0.35 * math.sin(t * 5 + d * 2))
+    return hsv(tt * 0.15 + (j % 2) * 0.5, 1, 0.35 + 0.65 * (0.5 + 0.5 * math.sin(t * 3.5 + j * 1.05)))
+
+
+def e_laser(i, t):
+    s = int(t / 0.09)
+    k = k_(i)
+    if k == s % N:
+        return (0, 255, 60)
+    if k == (-s) % N:
+        return MAGENTA
+    return NEGRO
+
+
+def e_estrobo(i, t):
+    s = int(t / 0.1)
+    if t % 0.1 < 0.035:
+        return azar("est", s // 8).choice([ROJO, AZUL, MAGENTA]) if s % 8 == 7 else BLANCO
+    return NEGRO
+
+
+# ---------------- Disco ----------------
+def e_disco70(i, t):
+    k = k_(i)
+    base = escala(mezcla(t / 6 + k / 6, [DORADO, (255, 0, 150), (0, 120, 255), (160, 0, 255)]), 0.6)
+    return BLANCO if azar("bola", int(t / 0.1), k).random() < 0.22 else base
+
+
+def e_sexy(i, t):
+    k = k_(i)
+    golpe = t / (60 / 90)
+    fr = golpe - int(golpe)
+    c = mezcla(t / 30 + k * 0.1, [(255, 0, 30), (220, 0, 120), (120, 0, 200), (255, 0, 60)])
+    return escala(c, 0.3 + 0.55 * math.exp(-fr * 3.2) * (0.6 + 0.4 * onda(t, 8, k)))
+
+
+def e_discoteca(i, t):
+    """Cada golpe (120 bpm) prende un grupo distinto de luces en colores de discoteca."""
+    k = k_(i)
+    g = int(t / 0.5)
+    fr = (t % 0.5) / 0.5
+    r = azar("disc", g)
+    patron = g // 8 % 4
+    col = r.choice([MAGENTA, CELESTE, VIOLETA, (255, 0, 40), AZUL])
+    if patron == 0:
+        on = (k + g) % 2 == 0
+    elif patron == 1:
+        on = k in r.sample(range(N), 3)
+    elif patron == 2:
+        on = k == g % N or k == (g + 3) % N
+    else:
+        on = True
+    return escala(col, 1 - 0.8 * fr) if on else escala(col, 0.08)
+
+
+def e_disco_bola(i, t):
+    k = k_(i)
+    c = hsv(t / 10 + k / 6, 0.85, 0.35)
+    spot = (int(t / 0.18) + k * 2) % 7 == 0
+    return BLANCO if spot else c
+
+
+# ---------------- Música (micrófono del Mac) ----------------
+def e_musica(i, t):
+    o = OIDO
+    c = [ROSADO, AZUL, ROJO][(o.golpes + k_(i) // 2) % 3]
+    return escala(c, 0.12 + 0.88 * o.energia)
+
+
+def e_musica_pulso(i, t):
+    o = OIDO
+    c = [MAGENTA, CELESTE, VIOLETA, (255, 0, 40)][o.golpes % 4]
+    flash = max(0.0, 1.0 - o.desde_golpe() / 0.35)
+    return escala(c, 0.1 + 0.55 * o.energia + 0.45 * flash)
+
+
+def e_musica_carrera(i, t):
+    o = OIDO
+    if i == TV:
+        return escala(hsv(o.golpes * 0.11), 0.2 + 0.8 * o.energia)
+    dist = (o.golpes % N - i) % N
+    b = {0: 1.0, 1: 0.45, 2: 0.15}.get(dist, 0.0)
+    return escala(hsv(o.golpes * 0.11 + dist * 0.04), b * (0.35 + 0.65 * o.energia))
+
+
+def e_musica_arcoiris(i, t):
+    o = OIDO
+    return hsv(o.golpes * 0.07 + t * 0.03 + k_(i) / 6, 1, 0.15 + 0.85 * o.energia)
+
+
+def e_musica_disco(i, t):
+    o = OIDO
+    r = azar("mdisc", o.golpes)
+    elegidas = r.sample(range(N), 2)
+    col = r.choice([MAGENTA, CELESTE, VIOLETA, ROJO, AZUL, BLANCO])
+    flash = max(0.0, 1.0 - o.desde_golpe() / 0.4)
+    if k_(i) in elegidas:
+        return escala(col, 0.25 + 0.75 * flash)
+    return hsv(t / 12 + k_(i) / 6, 1, 0.06 + 0.2 * o.lenta)
+
+
+def e_musica_ola(i, t):
+    """Cada golpe lanza una ola que recorre el círculo 1 -> 6."""
+    o = OIDO
+    if i == TV:
+        return escala(hsv(o.golpes * 0.09), 0.15 + 0.85 * o.energia)
+    ahora = time.time()
+    mejor, col = 0.0, NEGRO
+    for n, tg in enumerate(o.historia[-6:]):
+        pos = (ahora - tg) / 0.09
+        d = pos - i
+        if 0 <= d < 2.5:
+            b = 1 - d / 2.5
+            if b > mejor:
+                mejor, col = b, hsv((o.golpes - len(o.historia[-6:]) + n) * 0.13)
+    return escala(col, mejor)
+
+
+def e_musica_fuego(i, t):
+    o = OIDO
+    base = e_fogata(i, t * (0.6 + o.energia))
+    return escala(entre((255, 20, 0), base, 0.5 + 0.5 * o.energia), 0.15 + 0.85 * o.energia)
+
+
+def e_musica_suave(i, t):
+    o = OIDO
+    return escala(mezcla(t / 30 + k_(i) * 0.1, [(255, 0, 120), (140, 0, 255), (0, 90, 255), (255, 60, 60)]), 0.2 + 0.8 * o.lenta ** 0.8)
+
+
+def e_musica_romantico(i, t):
+    o = OIDO
+    return escala(mezcla(t / 40 + k_(i) * 0.12, [(255, 0, 30), (255, 0, 110)]), 0.15 + 0.6 * o.lenta)
+
+
+# ---------------- Para grabar (fijos) ----------------
+def e_tt_rosa_azul(i, t):
+    return VIOLETA if i == TV else ((255, 0, 150) if i % 2 == 0 else (0, 60, 255))
+
+
+def e_tt_neon(i, t):
+    return VIOLETA if i == TV else (MAGENTA if i < 3 else CELESTE)
+
+
+def e_tt_sunset(i, t):
+    return (255, 30, 90) if i == TV else mezcla(i / N * 0.5, [NARANJO, (255, 20, 110), (255, 0, 60)])
+
+
+def e_tt_rojo(i, t):
+    return (0, 30, 255) if i == TV else ROJO
+
+
+def e_tt_y2k(i, t):
+    return [(255, 80, 200), (0, 230, 255), (180, 120, 255)][k_(i) % 3]
+
+
+def e_tt_verde_rosa(i, t):
+    return (0, 255, 90) if k_(i) % 2 == 0 else (255, 0, 140)
+
+
+def e_tt_morado_naranjo(i, t):
+    return (140, 0, 255) if k_(i) < 3 else (255, 90, 0)
+
+
+def e_tt_azul_noche(i, t):
+    return (0, 40, 200) if k_(i) % 3 else (90, 0, 255)
+
+
+def e_luz_cara(i, t):
+    return (255, 170, 90)
+
+
+def e_luz_fria(i, t):
+    return (200, 220, 255)
+
+
+# clave: (nombre, emoji, grupo, descripción, colores de muestra, función, cada cuánto actualiza, usa micrófono)
+EFECTOS = {
+    # Chill
+    "noche":           ("Noche viola", "🌙", "Chill", "Violeta, magenta y azul vibrantes, respirando lento", [VIOLETA, MAGENTA, AZUL], e_noche, 0.25, False),
+    "viola":           ("Viola fijo", "💜", "Chill", "Violeta y rosa intensos, sin movimiento", [VIOLETA, (255, 0, 170)], e_viola, 1.0, False),
+    "lofi":            ("Lo-fi", "🎧", "Chill", "Rosa, lila y azul que se derriten muy lento", [(255, 60, 160), (160, 40, 255), (60, 80, 255)], e_lofi, 0.5, False),
+    "lava":            ("Lámpara de lava", "🫧", "Chill", "Naranjo, fucsia y morado flotando", [(255, 60, 0), (255, 0, 120), (140, 0, 255)], e_lava, 0.25, False),
+    "galaxia":         ("Galaxia", "🪐", "Chill", "Morados y azules con estrellitas que brillan", [(40, 0, 160), (120, 0, 255), (200, 0, 160)], e_galaxia, 0.2, False),
+    # Pololo
+    "romantico":       ("Romántico", "🌹", "Pololo", "Rojo y rosa bajito, respirando", [(255, 0, 30), (255, 0, 110)], e_romantico, 0.25, False),
+    "velas":           ("Velas", "🕯️", "Pololo", "Luz de velas cálida y tenue", [(255, 60, 0), (255, 120, 20)], e_velas, 0.12, False),
+    "corazon":         ("Latido", "💗", "Pololo", "Las luces laten como un corazón", [(255, 0, 40), (255, 0, 120)], e_corazon, 0.06, False),
+    "algodon":         ("Algodón de azúcar", "🍬", "Pololo", "Pasteles rosados, lilas y celestes", [(255, 120, 200), (190, 140, 255), (120, 190, 255)], e_algodon, 0.4, False),
+    "rosa_oro":        ("Rosa dorado", "🥂", "Pololo", "Durazno, oro y rosa elegante", [(255, 90, 120), (255, 150, 60)], e_rosa_oro, 0.3, False),
+    # Amigos
+    "previa":          ("La previa", "🍻", "Amigos", "Muchos colores girando, buena onda", [(255, 0, 150), (255, 110, 0), (0, 220, 200), (140, 0, 255)], e_previa, 0.15, False),
+    "confeti":         ("Confeti", "🎉", "Amigos", "Cada luz cambia sola a colores vivos", [(255, 0, 120), (0, 255, 80), (255, 200, 0), (0, 120, 255)], e_confeti, 0.12, False),
+    "arcoiris":        ("Arcoíris suave", "🌈", "Amigos", "Todo el arcoíris dando vueltas lento", [(255, 0, 0), (255, 200, 0), (0, 255, 0), (0, 0, 255)], e_arcoiris, 0.25, False),
+    "carnaval":        ("Carnaval", "🎊", "Amigos", "Colores que saltan de luz en luz", [(255, 0, 100), (255, 200, 0), (0, 200, 255), (0, 255, 80)], e_carnaval, 0.1, False),
+    # Naturaleza
+    "bosque":          ("Bosque", "🌲", "Naturaleza", "Verdes con rayitos de sol entre las hojas", [(0, 120, 20), (90, 210, 0), (255, 200, 60)], e_bosque, 0.2, False),
+    "lluvia":          ("Lluvia", "🌧️", "Naturaleza", "Gotas de luz cayendo sobre azul", [(0, 20, 90), (150, 200, 255)], e_lluvia, 0.08, False),
+    "tormenta":        ("Tormenta", "⛈️", "Naturaleza", "Noche azul con relámpagos de verdad", [(0, 10, 70), (30, 0, 90), (220, 230, 255)], e_tormenta, 0.04, False),
+    "aurora":          ("Aurora boreal", "🌌", "Naturaleza", "Verdes, celestes y morados flotando", [(0, 255, 120), (0, 180, 255), (140, 0, 255)], e_aurora, 0.25, False),
+    "fogata":          ("Fogata", "🔥", "Naturaleza", "Fuego cálido que titila suave", [(255, 40, 0), (255, 130, 15)], e_fogata, 0.12, False),
+    "oceano":          ("Océano profundo", "🐋", "Naturaleza", "Azules del fondo del mar", [(0, 30, 160), (0, 120, 200), (0, 170, 170)], e_oceano, 0.25, False),
+    # Playa
+    "playa":           ("Mar", "🌊", "Playa", "Olas turquesa que van y vienen", [TURQUESA, (0, 110, 255), VERDE_AGUA], e_playa, 0.2, False),
+    "playa_atardecer": ("Atardecer en la playa", "🏖️", "Playa", "Coral, rosado y celeste de verano", [CORAL, (255, 20, 120), (0, 170, 255)], e_playa_atardecer, 0.2, False),
+    "tropical":        ("Tropical", "🍹", "Playa", "Fucsia, mango y turquesa girando", [(255, 0, 150), (255, 120, 0), (0, 230, 200)], e_tropical, 0.2, False),
+    # Atardecer
+    "ola":             ("Ola atardecer", "🌅", "Atardecer", "Naranjo, rosado y morado dando vueltas", ATARDECER, e_ola, 0.25, False),
+    "cometa":          ("Cometa", "☄️", "Atardecer", "Una luz recorre el círculo y se apaga de a poco", ATARDECER, e_cometa, 0.08, False),
+    "golden":          ("Golden hour", "🌞", "Atardecer", "Naranjos y rosados dorados, muy lento", [(255, 120, 0), (255, 70, 40), (255, 50, 90)], e_golden, 0.4, False),
+    "atardecer_fijo":  ("Atardecer fijo", "🌆", "Atardecer", "Degradado del atardecer, sin movimiento", ATARDECER, e_atardecer_fijo, 1.0, False),
+    # Fiesta
+    "rave":            ("Rave", "⚡", "Fiesta", "Flashes rojo, blanco y azul desordenados", [ROJO, BLANCO, AZUL], e_rave, 0.08, False),
+    "locura":          ("Locura total", "🤯", "Fiesta", "Apagón, desorden, 1→6, desorden, estrobo… brígido", [BLANCO, MAGENTA, AZUL], e_locura, 0.04, False),
+    "laser":           ("Láser", "🟢", "Fiesta", "Verde y magenta cruzándose rapidísimo", [(0, 255, 60), MAGENTA], e_laser, 0.04, False),
+    "estrobo":         ("Estrobo", "📸", "Fiesta", "Flash blanco con golpes de color (intenso)", [BLANCO, ROJO, AZUL], e_estrobo, 0.03, False),
+    "sicodelico":      ("Sicodélico", "🌀", "Fiesta", "Arcoíris en espirales y caleidoscopio", [(255, 0, 0), (0, 255, 0), (0, 0, 255)], e_sicodelico, 0.12, False),
+    # Disco
+    "discoteca":       ("Discoteca", "🪩", "Disco", "Grupos de luces que golpean a 120 bpm", [MAGENTA, CELESTE, VIOLETA], e_discoteca, 0.05, False),
+    "sexy":            ("Disco sexy", "💋", "Disco", "Rojos y magentas lentos y sensuales", [(255, 0, 30), (220, 0, 120), (120, 0, 200)], e_sexy, 0.06, False),
+    "neon_club":       ("Neón club", "💠", "Disco", "Magenta y celeste al ritmo de 124 bpm", [MAGENTA, CELESTE], e_neon_club, 0.06, False),
+    "disco70":         ("Disco 70s", "🕺", "Disco", "Dorado, rosa y azul con brillos de bola disco", [DORADO, (255, 0, 150), (0, 120, 255)], e_disco70, 0.08, False),
+    "disco_bola":      ("Bola disco", "✨", "Disco", "Destellos blancos sobre colores suaves", [BLANCO, (150, 60, 255)], e_disco_bola, 0.06, False),
+    # Música
+    "musica":          ("Rosado · Azul · Rojo", "🎵", "Con la música", "Cambia de color con cada golpe", [ROSADO, AZUL, ROJO], e_musica, 0.05, True),
+    "musica_disco":    ("Disco musical", "🪩", "Con la música", "Cada golpe enciende luces al azar", [MAGENTA, CELESTE, BLANCO], e_musica_disco, 0.05, True),
+    "musica_ola":      ("Ola musical", "🌊", "Con la música", "Cada golpe lanza una ola por el círculo", [(255, 0, 80), (0, 200, 255), (255, 200, 0)], e_musica_ola, 0.04, True),
+    "musica_pulso":    ("Pulso", "💓", "Con la música", "Todas juntas laten con el bajo", [MAGENTA, CELESTE, VIOLETA], e_musica_pulso, 0.05, True),
+    "musica_carrera":  ("Carrera", "🏁", "Con la música", "Cada golpe empuja la luz a la siguiente", [(255, 0, 80), (255, 200, 0), (0, 200, 255)], e_musica_carrera, 0.05, True),
+    "musica_arcoiris": ("Arcoíris musical", "🌈", "Con la música", "Arcoíris que se enciende con el volumen", [(255, 0, 0), (0, 255, 0), (0, 0, 255)], e_musica_arcoiris, 0.06, True),
+    "musica_fuego":    ("Fuego musical", "🔥", "Con la música", "Llamas que crecen con la música", [(255, 20, 0), (255, 130, 15)], e_musica_fuego, 0.08, True),
+    "musica_suave":    ("Suave musical", "🎶", "Con la música", "Colores lindos que respiran con la canción", [(255, 0, 120), (140, 0, 255), (0, 90, 255)], e_musica_suave, 0.1, True),
+    "musica_romantico": ("Romántico musical", "💞", "Con la música", "Rojo y rosa al ritmo, suavecito", [(255, 0, 30), (255, 0, 110)], e_musica_romantico, 0.1, True),
+    # Para grabar
+    "tt_rosa_azul":    ("Rosa + Azul", "📱", "Para grabar", "El clásico de TikTok", [(255, 0, 150), (0, 60, 255)], e_tt_rosa_azul, 1.0, False),
+    "tt_neon":         ("Neón mitad y mitad", "🎬", "Para grabar", "Magenta de un lado, celeste del otro", [MAGENTA, CELESTE], e_tt_neon, 1.0, False),
+    "tt_sunset":       ("Sunset lamp", "🌇", "Para grabar", "Degradado naranjo-rosado", [NARANJO, (255, 20, 110)], e_tt_sunset, 1.0, False),
+    "tt_y2k":          ("Y2K", "🦋", "Para grabar", "Rosa chicle, celeste y lila", [(255, 80, 200), (0, 230, 255), (180, 120, 255)], e_tt_y2k, 1.0, False),
+    "tt_verde_rosa":   ("Verde + Rosa", "🍉", "Para grabar", "Contraste que se ve brutal en cámara", [(0, 255, 90), (255, 0, 140)], e_tt_verde_rosa, 1.0, False),
+    "tt_morado_naranjo": ("Morado + Naranjo", "🍊", "Para grabar", "Mitad morado, mitad naranjo", [(140, 0, 255), (255, 90, 0)], e_tt_morado_naranjo, 1.0, False),
+    "tt_azul_noche":   ("Azul noche", "🌃", "Para grabar", "Azules profundos tipo película", [(0, 40, 200), (90, 0, 255)], e_tt_azul_noche, 1.0, False),
+    "tt_rojo":         ("Rojo cine", "🎥", "Para grabar", "Todo rojo con la tele azul", [ROJO, (0, 30, 255)], e_tt_rojo, 1.0, False),
+    "luz_cara":        ("Luz cálida", "💡", "Para grabar", "Blanco cálido que favorece la cara", [(255, 170, 90), (255, 200, 140)], e_luz_cara, 1.0, False),
+    "luz_fria":        ("Luz blanca", "🤍", "Para grabar", "Blanco frío y limpio", [(200, 220, 255), BLANCO], e_luz_fria, 1.0, False),
+}
+
+
+# ======================================================================
+#  EFECTOS NUEVOS (tanda 2)
+# ======================================================================
+MEZCLA4 = [(0, 255, 90), (0, 70, 255), (255, 0, 140), (255, 100, 0)]   # verde, azul, rosado, naranjo
+PARES = [(0, 3), (1, 4), (2, 5)]  # luces opuestas del círculo (1-4, 2-5, 3-6)
+
+
+def par_de(k):
+    return k % 3
+
+
+# ---- Chill ----
+def e_azul_profundo(i, t):
+    return escala(mezcla(t / 50 + k_(i) * 0.1, [(0, 40, 255), (0, 150, 255), (40, 0, 220), (0, 200, 200)]), 0.65 + 0.35 * onda(t, 13, k_(i)))
+
+
+def e_mezcla4(i, t):
+    return mezcla(t / 35 + k_(i) / 6, MEZCLA4)
+
+
+def e_mezcla4_lenta(i, t):
+    return escala(mezcla(t / 90 + k_(i) * 0.09, MEZCLA4), 0.75 + 0.25 * onda(t, 15, k_(i)))
+
+
+def e_nubes(i, t):
+    k = k_(i)
+    return mezcla(0.5 + 0.5 * math.sin(t * 0.05 + k * 0.8), [(255, 170, 220), (170, 200, 255), (210, 170, 255), (255, 200, 180)])
+
+
+def e_respiro(i, t):
+    return hsv(t / 120, 0.9, 0.35 + 0.65 * (0.5 + 0.5 * math.sin(t * 2 * math.pi / 8)))
+
+
+def e_menta(i, t):
+    return mezcla(t / 60 + k_(i) * 0.1, [(0, 255, 160), (0, 200, 255), (120, 255, 200), (0, 150, 220)])
+
+
+# ---- Pololo ----
+def e_cine(i, t):
+    return (0, 20, 120) if i == TV else escala((255, 90, 20), 0.25 + 0.05 * math.sin(t * 0.4 + i))
+
+
+def e_champagne(i, t):
+    k = k_(i)
+    base = escala(entre((255, 150, 40), (255, 190, 110), onda(t, 20, k)), 0.5)
+    return (255, 230, 170) if azar("champ", int(t / 0.3), k).random() < 0.06 else base
+
+
+def e_amor(i, t):
+    """Rosado y morado que nacen en la luz 1 y se juntan en la 4 (espejo)."""
+    k = k_(i)
+    d = min(k, 6 - k) / 3
+    return escala(mezcla(t / 12 - d * 0.5, [(255, 0, 120), (150, 0, 255), (255, 0, 60)]), 0.5 + 0.3 * math.sin(t * 1.2 - d * 3))
+
+
+def e_atardecer_pololo(i, t):
+    return escala(mezcla(t / 70 + k_(i) * 0.08, [(255, 60, 30), (255, 0, 90), (180, 0, 160)]), 0.45)
+
+
+# ---- Amigos ----
+def e_parejas(i, t):
+    """Se prenden de a parejas opuestas: 1-4, después 2-5, después 3-6, cambiando color."""
+    paso = int(t / 0.6)
+    fr = (t % 0.6) / 0.6
+    col = MEZCLA4[(paso // 3) % 4]
+    return escala(col, 1 - 0.7 * fr) if par_de(k_(i)) == paso % 3 else escala(col, 0.1)
+
+
+def e_ruleta(i, t):
+    """Una luz gira, frena y 'cae' en una; todas se pintan de ese color."""
+    ciclo, f = int(t / 7), t % 7
+    r = azar("rul", ciclo)
+    destino = r.randrange(N)
+    col = r.choice(VIVOS)
+    if f < 4:
+        # posición que va frenando
+        pos = int(6 * 4 * (1 - (1 - f / 4) ** 2.2)) + destino - 24
+        return col if k_(i) == pos % N else escala(col, 0.08)
+    if f < 5.5:
+        return col if k_(i) == destino or int(f / 0.15) % 2 else escala(col, 0.25)
+    return col
+
+
+def e_ping_pong(i, t):
+    k = k_(i)
+    s = t / 0.25
+    p = int(s) % 10
+    pos = p if p < 6 else 10 - p
+    col = MEZCLA4[(int(s) // 10) % 4]
+    return col if k == pos else escala(col, 0.06)
+
+
+def e_fiesta_casa(i, t):
+    paso = int(t / 0.9)
+    pal = [(255, 0, 140), (0, 200, 255), (255, 200, 0), (0, 255, 90), (160, 0, 255), (255, 80, 0)]
+    return pal[(paso + k_(i) * 2) % 6]
+
+
+def e_dos_colores(i, t):
+    """Dos colores se persiguen a distinta velocidad."""
+    k = k_(i)
+    a = int(t / 0.3) % N
+    b = int(t / 0.47) % N
+    if k == a and k == b:
+        return BLANCO
+    if k == a:
+        return (255, 0, 140)
+    if k == b:
+        return (0, 220, 255)
+    return (20, 0, 40)
+
+
+# ---- Atardecer ----
+def e_atardecer_lento(i, t):
+    return mezcla(-t / 30 + (0.5 if i == TV else i / N), ATARDECER)
+
+
+def e_atardecer_rapido(i, t):
+    return mezcla(-t / 2.5 + (0.5 if i == TV else i / N), ATARDECER)
+
+
+def e_puesta_sol(i, t):
+    """Un atardecer completo en 3 minutos: naranjo → rosado → morado → azul noche → vuelve."""
+    f = (t / 180) % 1
+    etapa = [NARANJO, (255, 40, 90), (150, 0, 200), (20, 0, 90), (255, 120, 0)]
+    c = mezcla(f * 0.8 + k_(i) * 0.015, etapa[:4] + [NARANJO])
+    return escala(c, 0.85 + 0.15 * onda(t, 10, k_(i)))
+
+
+def e_atardecer_respira(i, t):
+    return escala(mezcla(k_(i) / N * 0.67, ATARDECER), 0.3 + 0.7 * (0.5 + 0.5 * math.sin(t * 2 * math.pi / 6)))
+
+
+def e_atardecer_pares(i, t):
+    paso = int(t / 1.2)
+    f = (t % 1.2) / 1.2
+    if par_de(k_(i)) == paso % 3:
+        return entre(ATARDECER[paso % 3], BLANCO, 0.15 * (1 - f))
+    return escala(ATARDECER[(paso + 1) % 3], 0.35)
+
+
+# ---- Fiesta / Disco brígidos ----
+def e_espejo(i, t):
+    """Parejas opuestas (1-4, 2-5, 3-6) flashean en secuencia rápida."""
+    s = int(t / 0.15)
+    col = azar("esp", s // 12).choice([ROJO, MAGENTA, CELESTE, BLANCO, AZUL])
+    return col if par_de(k_(i)) == s % 3 else NEGRO
+
+
+def e_explosion(i, t):
+    """Nace en la luz 1 y explota hacia los dos lados hasta la 4."""
+    k = k_(i)
+    d = min(k, 6 - k)            # distancia a la luz 1 por el círculo
+    ciclo = int(t / 1.2)
+    f = (t % 1.2) / 1.2
+    frente = f * 4.5
+    col = azar("exp", ciclo).choice([ROJO, MAGENTA, CELESTE, VIOLETA, DORADO])
+    if d <= frente < d + 1:
+        return BLANCO
+    if frente >= d + 1:
+        return escala(col, max(0.0, 1 - (frente - d - 1) / 2.5))
+    return NEGRO
+
+
+def e_rayos(i, t):
+    s = int(t / 0.11)
+    r = azar("rayos", s)
+    elegidas = r.sample(range(N), r.choice([1, 2, 2, 3]))
+    return BLANCO if k_(i) in elegidas else NEGRO
+
+
+def e_club_rojo(i, t):
+    s = int(t / 0.2)
+    g = s // 10 % 3
+    k = k_(i)
+    if g == 0:
+        on = (k + s) % 2 == 0
+    elif g == 1:
+        on = par_de(k) == s % 3
+    else:
+        on = k < 3 if s % 2 else k >= 3
+    return ROJO if on else (25, 0, 0)
+
+
+def e_bloques(i, t):
+    s = int(t / 0.25)
+    col = [MAGENTA, CELESTE, (255, 0, 40), VIOLETA, DORADO][s // 4 % 5]
+    mitad = (k_(i) + (s // 8)) % N < 3
+    return col if mitad == (s % 2 == 0) else NEGRO
+
+
+def e_tren(i, t):
+    """Tres luces seguidas corren como tren con los 4 colores."""
+    s = int(t / 0.14)
+    k = k_(i)
+    d = (s - k) % N
+    return MEZCLA4[(s // N) % 4] if d < 3 else NEGRO
+
+
+def e_gemelas(i, t):
+    """La 2 y la 5 juntas, después la 1 y la 4, después la 3 y la 6, cada vez más rápido."""
+    f = t % 8
+    vel = 0.5 if f < 3 else 0.25 if f < 5.5 else 0.1
+    s = int(t / vel)
+    col = [MAGENTA, CELESTE, BLANCO][s // 6 % 3]
+    orden = [1, 0, 2]  # 2-5, 1-4, 3-6
+    return col if par_de(k_(i)) == orden[s % 3] else NEGRO
+
+
+def e_chispas(i, t):
+    k = k_(i)
+    base = hsv(t / 15 + k / 6, 1, 0.25)
+    r = azar("chis", int(t / 0.06), k)
+    return BLANCO if r.random() < 0.12 else base
+
+
+def e_policia_fiesta(i, t):
+    s = int(t / 0.1)
+    lado = k_(i) < 3
+    fase = s % 8
+    if fase < 4:
+        return ROJO if lado and fase % 2 == 0 else NEGRO
+    return AZUL if (not lado) and fase % 2 == 0 else NEGRO
+
+
+# ---- Con la música (ritmo del bajo) ----
+def _flash(o, dur=0.3):
+    return max(0.0, 1.0 - o.desde_golpe() / dur)
+
+
+def e_m_pares(i, t):
+    o = OIDO
+    col = MEZCLA4[(o.golpes // 3) % 4]
+    if par_de(k_(i)) == o.golpes % 3:
+        return escala(col, 0.3 + 0.7 * _flash(o, 0.45))
+    return escala(col, 0.06)
+
+
+def e_m_explosion(i, t):
+    o = OIDO
+    k = k_(i)
+    d = min(k, 6 - k)
+    frente = o.desde_golpe() / 0.07
+    col = [MAGENTA, CELESTE, ROJO, VIOLETA][o.golpes % 4]
+    if d <= frente < d + 1:
+        return BLANCO
+    if frente >= d + 1:
+        return escala(col, max(0.0, 1 - (frente - d - 1) / 4))
+    return NEGRO
+
+
+def e_m_estrobo(i, t):
+    o = OIDO
+    return BLANCO if o.desde_golpe() < 0.07 else escala([MAGENTA, AZUL, ROJO][o.golpes % 3], 0.15 * o.bajo)
+
+
+def e_m_paso(i, t):
+    o = OIDO
+    pos = o.golpes % N
+    col = hsv(o.golpes * 0.13)
+    return escala(col, 0.4 + 0.6 * _flash(o, 0.4)) if k_(i) == pos else escala(col, 0.05)
+
+
+def e_m_bajo(i, t):
+    o = OIDO
+    return escala(entre((0, 40, 255), (255, 0, 140), o.bajo), 0.1 + 0.9 * o.bajo)
+
+
+def e_m_mitades(i, t):
+    o = OIDO
+    lado = (k_(i) < 3) == (o.golpes % 2 == 0)
+    col = [(255, 0, 140), (0, 200, 255), (255, 60, 0), (140, 0, 255)][(o.golpes // 2) % 4]
+    return escala(col, 0.25 + 0.75 * _flash(o, 0.5)) if lado else escala(col, 0.05)
+
+
+def e_m_atardecer(i, t):
+    o = OIDO
+    return escala(mezcla(-t / 8 + k_(i) / N + o.golpes * 0.05, ATARDECER), 0.2 + 0.8 * max(o.bajo, 0.6 * o.energia))
+
+
+def e_m_mezcla4(i, t):
+    o = OIDO
+    return escala(MEZCLA4[(o.golpes + k_(i)) % 4], 0.15 + 0.85 * max(o.bajo, _flash(o, 0.35)))
+
+
+def e_m_gemelas(i, t):
+    o = OIDO
+    orden = [1, 0, 2]
+    col = [MAGENTA, CELESTE, BLANCO, ROJO][(o.golpes // 3) % 4]
+    return escala(col, 0.2 + 0.8 * _flash(o, 0.4)) if par_de(k_(i)) == orden[o.golpes % 3] else NEGRO
+
+
+def e_m_tren(i, t):
+    o = OIDO
+    d = (o.golpes - k_(i)) % N
+    return escala(MEZCLA4[(o.golpes // N) % 4], (0.35 + 0.65 * o.energia) * (1 - d * 0.3)) if d < 3 else NEGRO
+
+
+# ---- Para grabar ----
+def e_tt_mezcla4(i, t):
+    return MEZCLA4[k_(i) % 4] if i != TV else (160, 0, 255)
+
+
+def e_tt_sunset_mov(i, t):
+    return mezcla(-t / 40 + k_(i) / N * 0.67, ATARDECER)
+
+
+def e_tt_neon_lento(i, t):
+    return mezcla(t / 30 + k_(i) / N, [MAGENTA, CELESTE])
+
+
+def e_tt_rosa(i, t):
+    return (255, 0, 130)
+
+
+def e_tt_morado(i, t):
+    return (130, 0, 255)
+
+
+def e_tt_azul_naranjo(i, t):
+    return (0, 60, 255) if k_(i) % 2 == 0 else (255, 90, 0)
+
+
+def e_tt_glitch(i, t):
+    k = k_(i)
+    base = (255, 0, 140) if k % 2 == 0 else (0, 200, 255)
+    s = int(t / 0.05)
+    if azar("gl", s // 3).random() < 0.07:
+        return azar("gl2", s, k).choice([BLANCO, NEGRO, (0, 255, 90), base])
+    return base
+
+
+def e_tt_verde_azul(i, t):
+    return (0, 255, 110) if k_(i) < 3 else (0, 60, 255)
+
+
+EFECTOS.update({
+    # Chill
+    "azul_profundo":   ("Azul profundo", "🧊", "Chill", "Azules, celestes y turquesa respirando", [(0, 40, 255), (0, 150, 255), (0, 200, 200)], e_azul_profundo, 0.25, False),
+    "mezcla4":         ("Mezcla de colores", "🎨", "Chill", "Verde, azul, rosado y naranjo girando", MEZCLA4, e_mezcla4, 0.2, False),
+    "mezcla4_lenta":   ("Mezcla lenta", "🫶", "Chill", "Verde, azul, rosado y naranjo casi quietos", MEZCLA4, e_mezcla4_lenta, 0.4, False),
+    "nubes":           ("Nubes", "☁️", "Chill", "Pasteles flotando muy despacio", [(255, 170, 220), (170, 200, 255), (210, 170, 255)], e_nubes, 0.4, False),
+    "respiro":         ("Respiro", "🫁", "Chill", "Todas juntas respiran y cambian de color", [(255, 0, 120), (0, 150, 255), (0, 255, 120)], e_respiro, 0.15, False),
+    "menta":           ("Menta", "🌿", "Chill", "Verde menta, celeste y aqua fresquitos", [(0, 255, 160), (0, 200, 255)], e_menta, 0.3, False),
+    # Pololo
+    "cine":            ("Noche de peli", "🍿", "Pololo", "Luz tenue y cálida, la tele azul", [(255, 90, 20), (0, 20, 120)], e_cine, 1.0, False),
+    "champagne":       ("Champagne", "🍾", "Pololo", "Dorado suave con burbujitas de luz", [(255, 150, 40), (255, 230, 170)], e_champagne, 0.15, False),
+    "amor":            ("Amor", "💞", "Pololo", "Rosa y morado que se encuentran en el medio", [(255, 0, 120), (150, 0, 255)], e_amor, 0.12, False),
+    "atardecer_pololo": ("Atardecer íntimo", "🌄", "Pololo", "Atardecer bajito y cálido", [(255, 60, 30), (255, 0, 90), (180, 0, 160)], e_atardecer_pololo, 0.4, False),
+    # Amigos
+    "parejas":         ("Parejas", "👯", "Amigos", "1-4, 2-5, 3-6: las opuestas se prenden juntas", MEZCLA4, e_parejas, 0.06, False),
+    "ruleta":          ("Ruleta", "🎰", "Amigos", "Gira, frena y cae en una luz… ¿a quién le toca?", [(255, 0, 140), (255, 200, 0), (0, 200, 255)], e_ruleta, 0.05, False),
+    "ping_pong":       ("Ping pong", "🏓", "Amigos", "Una luz rebota de la 1 a la 6 y vuelve", MEZCLA4, e_ping_pong, 0.06, False),
+    "fiesta_casa":     ("Fiesta en casa", "🏠", "Amigos", "Seis colores saltando de luz en luz", [(255, 0, 140), (0, 200, 255), (255, 200, 0), (0, 255, 90)], e_fiesta_casa, 0.15, False),
+    "dos_colores":     ("Persecución", "🏃", "Amigos", "Rosa y celeste se persiguen y chocan", [(255, 0, 140), (0, 220, 255)], e_dos_colores, 0.05, False),
+    # Atardecer
+    "atardecer_lento": ("Atardecer lento", "🐢", "Atardecer", "La ola del atardecer, muy suave", ATARDECER, e_atardecer_lento, 0.3, False),
+    "atardecer_rapido": ("Atardecer rápido", "💨", "Atardecer", "La ola del atardecer, rapidito", ATARDECER, e_atardecer_rapido, 0.1, False),
+    "puesta_sol":      ("Puesta de sol", "🌇", "Atardecer", "Un atardecer completo que llega a la noche", [NARANJO, (255, 40, 90), (150, 0, 200), (20, 0, 90)], e_puesta_sol, 0.4, False),
+    "atardecer_respira": ("Atardecer respirando", "😮‍💨", "Atardecer", "Degradado fijo que sube y baja", ATARDECER, e_atardecer_respira, 0.15, False),
+    "atardecer_pares": ("Atardecer en parejas", "🌅", "Atardecer", "Parejas opuestas se encienden en naranjo, rosa y morado", ATARDECER, e_atardecer_pares, 0.1, False),
+    # Fiesta
+    "espejo":          ("Espejo", "🪞", "Fiesta", "Las opuestas flashean juntas en secuencia", [ROJO, MAGENTA, CELESTE], e_espejo, 0.04, False),
+    "explosion":       ("Explosión", "💥", "Fiesta", "Nace en la 1 y explota hacia los dos lados", [BLANCO, MAGENTA, DORADO], e_explosion, 0.04, False),
+    "rayos":           ("Rayos", "⚡", "Fiesta", "Flashes blancos saltando por todos lados", [BLANCO, (80, 80, 120)], e_rayos, 0.04, False),
+    "gemelas":         ("Gemelas", "♊", "Fiesta", "La 2 y la 5 juntas, la 1 y la 4, la 3 y la 6… cada vez más rápido", [MAGENTA, CELESTE, BLANCO], e_gemelas, 0.04, False),
+    "tren":            ("Tren de luces", "🚄", "Fiesta", "Tres luces corren juntas cambiando de color", MEZCLA4, e_tren, 0.05, False),
+    "policia_fiesta":  ("Sirena", "🚨", "Fiesta", "Rojo de un lado, azul del otro, rapidísimo", [ROJO, AZUL], e_policia_fiesta, 0.04, False),
+    # Disco
+    "club_rojo":       ("Club rojo", "🟥", "Disco", "Todo rojo golpeando en grupos", [ROJO, (60, 0, 0)], e_club_rojo, 0.05, False),
+    "bloques":         ("Bloques", "🧱", "Disco", "Mitades que se turnan y cambian de color", [MAGENTA, CELESTE, DORADO], e_bloques, 0.05, False),
+    "chispas":         ("Chispas", "🎆", "Disco", "Colores que giran con chispazos blancos", [BLANCO, (255, 0, 140), (0, 150, 255)], e_chispas, 0.05, False),
+    # Música
+    "m_pares":         ("Parejas al ritmo", "👯", "Con la música", "Cada golpe prende una pareja opuesta", MEZCLA4, e_m_pares, 0.04, True),
+    "m_gemelas":       ("Gemelas al ritmo", "♊", "Con la música", "2-5, 1-4, 3-6 con cada golpe", [MAGENTA, CELESTE, BLANCO], e_m_gemelas, 0.04, True),
+    "m_explosion":     ("Explosión al ritmo", "💥", "Con la música", "Cada golpe explota desde la luz 1", [BLANCO, MAGENTA, CELESTE], e_m_explosion, 0.04, True),
+    "m_estrobo":       ("Estrobo al ritmo", "📸", "Con la música", "Flash blanco justo en cada golpe", [BLANCO, MAGENTA], e_m_estrobo, 0.03, True),
+    "m_paso":          ("Paso a paso", "👣", "Con la música", "Cada golpe avanza una luz", [(255, 0, 80), (0, 200, 255)], e_m_paso, 0.04, True),
+    "m_bajo":          ("Bajo", "🔊", "Con la música", "Azul en silencio, rosa cuando pega el bajo", [(0, 40, 255), (255, 0, 140)], e_m_bajo, 0.04, True),
+    "m_mitades":       ("Mitades al ritmo", "🌓", "Con la música", "Las mitades se turnan con cada golpe", [(255, 0, 140), (0, 200, 255), (255, 60, 0)], e_m_mitades, 0.04, True),
+    "m_tren":          ("Tren al ritmo", "🚄", "Con la música", "Tres luces avanzan con cada golpe", MEZCLA4, e_m_tren, 0.04, True),
+    "m_mezcla4":       ("Mezcla al ritmo", "🎨", "Con la música", "Verde, azul, rosado y naranjo saltando con el bajo", MEZCLA4, e_m_mezcla4, 0.04, True),
+    "m_atardecer":     ("Atardecer al ritmo", "🌅", "Con la música", "Colores del atardecer latiendo con el bajo", ATARDECER, e_m_atardecer, 0.05, True),
+    # Para grabar
+    "tt_mezcla4":      ("Cuatro colores", "🎨", "Para grabar", "Verde, azul, rosado y naranjo fijos", MEZCLA4, e_tt_mezcla4, 1.0, False),
+    "tt_sunset_mov":   ("Sunset en movimiento", "🎞️", "Para grabar", "Atardecer que se mueve suavecito", ATARDECER, e_tt_sunset_mov, 0.3, False),
+    "tt_neon_lento":   ("Neón suave", "🌐", "Para grabar", "Magenta y celeste girando muy lento", [MAGENTA, CELESTE], e_tt_neon_lento, 0.3, False),
+    "tt_glitch":       ("Glitch", "📺", "Para grabar", "Rosa y celeste con fallas tipo glitch", [(255, 0, 140), (0, 200, 255), BLANCO], e_tt_glitch, 0.05, False),
+    "tt_azul_naranjo": ("Azul + Naranjo", "🔵", "Para grabar", "Alternadas, contraste cinematográfico", [(0, 60, 255), (255, 90, 0)], e_tt_azul_naranjo, 1.0, False),
+    "tt_verde_azul":   ("Verde + Azul", "🟢", "Para grabar", "Mitad verde, mitad azul", [(0, 255, 110), (0, 60, 255)], e_tt_verde_azul, 1.0, False),
+    "tt_rosa":         ("Todo rosa", "🩷", "Para grabar", "Rosa intenso en todas", [(255, 0, 130)], e_tt_rosa, 1.0, False),
+    "tt_morado":       ("Todo morado", "🟣", "Para grabar", "Morado intenso en todas", [(130, 0, 255)], e_tt_morado, 1.0, False),
+})
+
+
+# ======================================================================
+#  MI PIEZA: tiernos y tranquilos, para el día a día
+# ======================================================================
+def e_p_atardecer(i, t):
+    """Atardecer suave que casi no se mueve."""
+    return mezcla(-t / 90 + (0.4 if i == TV else k_(i) / N * 0.8), [(255, 110, 30), (255, 60, 90), (190, 40, 170), (255, 90, 60)])
+
+
+def e_p_cielo_noche(i, t):
+    """Azul y morado de noche con estrellitas que se prenden despacito."""
+    k = k_(i)
+    base = mezcla(t / 100 + k * 0.1, [(10, 10, 90), (40, 0, 110), (0, 30, 120)])
+    ciclo = int((t + k * 3.1) / 9)
+    f = ((t + k * 3.1) % 9) / 9
+    if azar("estrella", ciclo, k).random() < 0.35:
+        return entre(base, (190, 190, 255), math.sin(math.pi * f) ** 2 * 0.8)
+    return base
+
+
+def e_p_luna(i, t):
+    return escala(mezcla(t / 120 + k_(i) * 0.08, [(150, 170, 255), (120, 110, 255), (170, 150, 255)]), 0.55 + 0.1 * onda(t, 20, k_(i)))
+
+
+def e_p_peli(i, t):
+    """Para ver películas: las luces muy tenues y cálidas, la tele morada suave."""
+    if i == TV:
+        return (90, 0, 160)
+    return (90, 30, 50) if k_(i) % 2 else (110, 40, 10)
+
+
+def e_p_rosado(i, t):
+    return mezcla(t / 80 + k_(i) * 0.1, [(255, 120, 150), (255, 150, 120), (255, 100, 180)])
+
+
+def e_p_lavanda(i, t):
+    return mezcla(t / 90 + k_(i) * 0.1, [(180, 130, 255), (210, 150, 255), (150, 120, 255), (230, 160, 240)])
+
+
+def e_p_durazno(i, t):
+    return escala(mezcla(t / 80 + k_(i) * 0.1, [(255, 130, 80), (255, 100, 100), (255, 150, 90)]), 0.8)
+
+
+def e_p_crepusculo(i, t):
+    return mezcla(-t / 60 + (0.5 if i == TV else k_(i) / N), [(120, 0, 200), (40, 40, 220), (220, 40, 150)])
+
+
+def e_p_luciernagas(i, t):
+    k = k_(i)
+    base = (0, 25, 30)
+    ciclo = int((t + k * 2.3) / 5)
+    f = ((t + k * 2.3) % 5) / 5
+    if azar("luci", ciclo, k).random() < 0.5:
+        return entre(base, (255, 210, 60), math.sin(math.pi * f) ** 3)
+    return base
+
+
+def e_p_hora_azul(i, t):
+    return mezcla(t / 70 + k_(i) * 0.12, [(0, 50, 200), (40, 70, 230), (200, 90, 170), (0, 50, 200)])
+
+
+def e_p_sal(i, t):
+    """Como una lámpara de sal: naranjo rosado que respira lento."""
+    return escala(entre((255, 70, 20), (255, 90, 70), onda(t, 30, k_(i))), 0.45 + 0.2 * math.sin(t * 2 * math.pi / 12))
+
+
+def e_p_buenas_noches(i, t):
+    """Atardecer que se va apagando solito en 30 minutos (para dormirse)."""
+    f = min(1.0, t / 1800)
+    c = mezcla(k_(i) / N * 0.6 + f * 0.5, [(255, 100, 30), (255, 40, 100), (110, 0, 180), (20, 0, 80)])
+    return escala(c, (1 - f) ** 1.5 * 0.8)
+
+
+def e_p_arcoiris_pastel(i, t):
+    return hsv(t / 90 + k_(i) / 6, 0.45, 1.0)
+
+
+def e_p_despertar(i, t):
+    """Amanecer: de oscuro a cálido y luminoso en 15 minutos."""
+    f = min(1.0, t / 900)
+    c = mezcla(0.6 - f * 0.6 + k_(i) * 0.01, [(255, 200, 120), (255, 120, 40), (200, 40, 80), (40, 0, 80)])
+    return escala(c, 0.05 + 0.95 * f)
+
+
+EFECTOS.update({
+    "p_atardecer":     ("Atardecer en la pieza", "🌅", "Mi pieza", "Naranjo, rosa y lila casi quietos", [(255, 110, 30), (255, 60, 90), (190, 40, 170)], e_p_atardecer, 0.5, False),
+    "p_cielo_noche":   ("Cielo de noche", "🌌", "Mi pieza", "Azul y morado con estrellitas suaves", [(10, 10, 90), (40, 0, 110), (190, 190, 255)], e_p_cielo_noche, 0.2, False),
+    "p_peli":          ("Ver películas", "🎬", "Mi pieza", "Luces tenues y cálidas, la tele morada", [(110, 40, 10), (90, 30, 50), (90, 0, 160)], e_p_peli, 1.0, False),
+    "p_rosado":        ("Rosado tierno", "🌸", "Mi pieza", "Rosados y durazno suavecitos", [(255, 120, 150), (255, 150, 120)], e_p_rosado, 0.5, False),
+    "p_lavanda":       ("Lavanda", "💐", "Mi pieza", "Lilas y lavanda tranquilos", [(180, 130, 255), (230, 160, 240)], e_p_lavanda, 0.5, False),
+    "p_durazno":       ("Durazno", "🍑", "Mi pieza", "Cálido y acogedor", [(255, 130, 80), (255, 100, 100)], e_p_durazno, 0.5, False),
+    "p_crepusculo":    ("Crepúsculo", "🌆", "Mi pieza", "Morado, azul y rosa girando lento", [(120, 0, 200), (40, 40, 220), (220, 40, 150)], e_p_crepusculo, 0.3, False),
+    "p_hora_azul":     ("Hora azul", "🫐", "Mi pieza", "El azul justo después del atardecer", [(0, 50, 200), (200, 90, 170)], e_p_hora_azul, 0.4, False),
+    "p_luna":          ("Luz de luna", "🌙", "Mi pieza", "Blanco azulado y lila muy suave", [(150, 170, 255), (120, 110, 255)], e_p_luna, 0.5, False),
+    "p_luciernagas":   ("Luciérnagas", "✨", "Mi pieza", "Lucecitas amarillas que aparecen y se van", [(0, 25, 30), (255, 210, 60)], e_p_luciernagas, 0.15, False),
+    "p_sal":           ("Lámpara de sal", "🧂", "Mi pieza", "Naranjo rosado que respira lento", [(255, 70, 20), (255, 90, 70)], e_p_sal, 0.25, False),
+    "p_pastel":        ("Arcoíris pastel", "🦄", "Mi pieza", "Todos los colores, pero suaves", [(255, 140, 140), (140, 255, 170), (140, 170, 255)], e_p_arcoiris_pastel, 0.4, False),
+    "p_buenas_noches": ("Buenas noches", "😴", "Mi pieza", "Atardecer que se apaga solo en 30 minutos", [(255, 100, 30), (110, 0, 180), (20, 0, 80)], e_p_buenas_noches, 1.0, False),
+    "p_despertar":     ("Despertar", "☀️", "Mi pieza", "Amanecer que se enciende en 15 minutos", [(40, 0, 80), (255, 120, 40), (255, 200, 120)], e_p_despertar, 1.0, False),
+})
+
+
+# ======================================================================
+#  INVENTADOS: paletas × movimientos suaves (todos tranquilos)
+# ======================================================================
+def ruido(semilla, x):
+    """Número 0..1 que cambia suavecito con x."""
+    i = math.floor(x)
+    a, b = azar(semilla, i).random(), azar(semilla, i + 1).random()
+    return a + (b - a) * suave(x - i)
+
+
+PALETAS = {
+    "Atardeceres suaves": [
+        ("Viña al atardecer", "🌇", [(255, 120, 40), (255, 70, 90), (200, 50, 160)]),
+        ("Durazno y lila", "🍑", [(255, 140, 90), (230, 110, 170), (170, 110, 255)]),
+        ("Mango", "🥭", [(255, 150, 20), (255, 100, 40), (255, 190, 60)]),
+        ("Cielo en llamas", "🔥", [(255, 60, 20), (255, 30, 80), (150, 0, 120)]),
+        ("Oro rosa", "🌷", [(255, 150, 90), (255, 110, 130), (220, 120, 160)]),
+        ("Fin de verano", "🌞", [(255, 140, 0), (255, 90, 60), (120, 40, 200)]),
+        ("Desierto florido", "🌵", [(255, 90, 20), (220, 40, 90), (110, 20, 140)]),
+        ("Pomelo", "🍊", [(255, 100, 80), (255, 160, 100), (255, 80, 120)]),
+    ],
+    "Noches tranquilas": [
+        ("Medianoche", "🌑", [(10, 10, 90), (40, 0, 120), (0, 40, 140)]),
+        ("Aurora austral", "🌌", [(0, 180, 120), (40, 60, 200), (140, 0, 200)]),
+        ("Nebulosa", "🔮", [(90, 0, 160), (200, 0, 140), (20, 20, 120)]),
+        ("Neón suave", "💜", [(200, 0, 120), (70, 0, 220), (0, 100, 220)]),
+        ("Luna lila", "🌙", [(150, 130, 255), (110, 90, 220), (190, 160, 255)]),
+        ("Tormenta lejana", "⛈️", [(20, 20, 100), (70, 40, 150), (10, 70, 130)]),
+        ("Galaxia rosa", "🪐", [(150, 20, 180), (255, 60, 160), (40, 10, 120)]),
+        ("Azul profundo", "🌊", [(0, 20, 120), (0, 60, 180), (30, 0, 150)]),
+    ],
+    "Pastel": [
+        ("Algodón de azúcar", "🍭", [(255, 150, 200), (160, 180, 255), (255, 180, 220)]),
+        ("Heladería", "🍨", [(255, 180, 150), (170, 255, 200), (200, 170, 255)]),
+        ("Sirena", "🧜", [(120, 255, 220), (150, 150, 255), (255, 150, 220)]),
+        ("Lavanda y menta", "🌿", [(190, 150, 255), (150, 255, 200), (220, 180, 255)]),
+        ("Nube rosa", "☁️", [(255, 170, 200), (255, 200, 210), (240, 150, 220)]),
+        ("Melón", "🍈", [(255, 170, 120), (160, 255, 150), (255, 200, 140)]),
+        ("Duraznito", "🍑", [(255, 170, 130), (255, 140, 150), (255, 200, 160)]),
+        ("Unicornio", "🦄", [(255, 150, 220), (150, 200, 255), (200, 150, 255), (150, 255, 220)]),
+    ],
+    "Océano y bosque": [
+        ("Laguna", "🏝️", [(0, 180, 200), (0, 100, 220), (0, 220, 160)]),
+        ("Bosque", "🌲", [(20, 140, 40), (80, 200, 60), (0, 100, 80)]),
+        ("Musgo y oro", "🍃", [(60, 140, 20), (200, 160, 20), (30, 110, 40)]),
+        ("Isla de Pascua", "🗿", [(0, 160, 255), (0, 220, 180), (255, 140, 60)]),
+        ("Bioluminiscencia", "🪼", [(0, 40, 90), (0, 200, 255), (0, 255, 180)]),
+        ("Jardín", "🌼", [(255, 100, 150), (80, 200, 80), (255, 180, 60)]),
+        ("Lago del sur", "🏔️", [(0, 90, 160), (40, 160, 140), (140, 180, 255)]),
+        ("Selva", "🦜", [(0, 120, 60), (0, 200, 120), (160, 220, 0)]),
+    ],
+    "Cálido y acogedor": [
+        ("Chimenea", "🪵", [(255, 80, 0), (255, 40, 0), (255, 130, 20)]),
+        ("Vela", "🕯️", [(255, 120, 30), (255, 90, 10), (255, 150, 50)]),
+        ("Canela", "🥐", [(220, 90, 30), (255, 130, 60), (180, 60, 40)]),
+        ("Té chai", "🍵", [(230, 120, 60), (200, 90, 70), (255, 160, 90)]),
+        ("Ámbar", "🧡", [(255, 110, 0), (255, 150, 30), (230, 80, 10)]),
+        ("Miel", "🍯", [(255, 170, 20), (255, 130, 0), (255, 200, 80)]),
+        ("Otoño", "🍂", [(255, 90, 0), (200, 40, 20), (255, 160, 0)]),
+        ("Cobre", "🪙", [(230, 100, 50), (180, 70, 60), (255, 140, 80)]),
+    ],
+}
+
+SUB_INVENTADOS = {
+    "Atardeceres suaves": "Naranjos, rosas y lilas que se mueven lento",
+    "Noches tranquilas": "Azules y morados para la noche",
+    "Pastel": "Colores suavecitos y tiernos",
+    "Océano y bosque": "Verdes y turquesas relajantes",
+    "Cálido y acogedor": "Como una velita o una chimenea",
+}
+
+MOVIMIENTOS = [
+    # (sufijo, descripción, fábrica)
+    ("Ola", "Los colores giran por el círculo, lento"),
+    ("Respira", "Cada luz con su color, respirando suave"),
+    ("Deriva", "Cada luz va cambiando de color a su ritmo"),
+    ("Destellos", "De vez en cuando una luz brilla un poquito más"),
+    ("Marea", "Una mitad y la otra se van turnando los colores"),
+    ("Quieto", "Casi inmóvil, cambia tan lento que ni se nota"),
+]
+
+
+def hacer_efecto(nombre, pal, mov):
+    luminoso = max(pal, key=sum)
+    sem = nombre
+
+    if mov == "Ola":
+        def f(i, t):
+            return mezcla(-t / 75 + (0.5 if i == TV else k_(i) / N), pal)
+    elif mov == "Respira":
+        def f(i, t):
+            k = k_(i)
+            return escala(mezcla(k / N + t / 400, pal), 0.62 + 0.38 * (0.5 + 0.5 * math.sin(2 * math.pi * t / 14 - k * 0.5)))
+    elif mov == "Deriva":
+        def f(i, t):
+            return mezcla(ruido((sem, k_(i)), t / 18) * 1.5, pal)
+    elif mov == "Destellos":
+        def f(i, t):
+            k = k_(i)
+            base = mezcla(t / 150 + k / N, pal)
+            ciclo, fr = divmod(t + k * 2.7, 8)
+            if azar(sem, int(ciclo), k).random() < 0.3:
+                brillo = entre(luminoso, (255, 255, 255), 0.25)
+                return entre(base, brillo, math.sin(math.pi * fr / 8) ** 2 * 0.7)
+            return escala(base, 0.85)
+    elif mov == "Marea":
+        def f(i, t):
+            mitad = 0 if k_(i) < 3 else 0.5
+            return mezcla(t / 80 + mitad + 0.08 * math.sin(k_(i)), pal)
+    else:  # Quieto
+        def f(i, t):
+            return mezcla(t / 600 + k_(i) * 0.07, pal)
+    return f
+
+
+def e_sorprendeme(i, t):
+    """Inventa una paleta nueva cada 2,5 minutos y se pasa a ella suavecito. Nunca se repite."""
+    def paleta(n):
+        r = azar("sorpresa", n)
+        h = r.random()
+        return [hsv(h + r.uniform(-0.12, 0.12), r.uniform(0.55, 0.95), r.uniform(0.75, 1.0)) for _ in range(3)]
+    n, fr = divmod(t, 150)
+    pos = -t / 80 + (0.5 if i == TV else k_(i) / N)
+    a = mezcla(pos, paleta(int(n)))
+    b = mezcla(pos, paleta(int(n) + 1))
+    return entre(a, b, suave((fr - 125) / 25))
+
+
+_inventados = {"p_sorpresa": ("Sorpréndeme", "🎲", "Mi pieza", "Inventa colores nuevos cada 2 minutos, infinitos",
+                              [(255, 120, 150), (120, 160, 255), (150, 255, 180)], e_sorprendeme, 0.3, False)}
+for _grupo, _lista in PALETAS.items():
+    for _suf, _desc in MOVIMIENTOS:
+        for _n, (_nom, _em, _pal) in enumerate(_lista):
+            _clave = f"inv_{list(PALETAS).index(_grupo)}_{_n}_{_suf.lower()}"
+            _inventados[_clave] = (f"{_nom} · {_suf}", _em, _grupo, _desc, _pal,
+                                   hacer_efecto(_nom + _suf, _pal, _suf), 0.3, False)
+EFECTOS.update(_inventados)
+
+
+# ---------- acentos de luz blanca, muy rara vez y despacito ----------
+def _evento(sem, t, cada, dur, prob=1.0):
+    """Segundos desde que empezó el evento en curso, o None. Pasa ~1 vez cada `cada` s."""
+    n = int(t // cada)
+    r = azar(sem, "ev", n)
+    if r.random() > prob:
+        return None
+    inicio = n * cada + r.uniform(0, cada - dur)
+    return t - inicio if 0 <= t - inicio <= dur else None
+
+
+def _campana(x, centro, ancho):
+    return math.exp(-((x - centro) / ancho) ** 2)
+
+
+def _base_de(nombre):
+    for _l in PALETAS.values():
+        for _nom, _em, _pal in _l:
+            if _nom == nombre:
+                return _pal
+    raise KeyError(nombre)
+
+
+_PAL_TORM, _PAL_AZUL = _base_de("Tormenta lejana"), _base_de("Azul profundo")
+_PAL_MEDIA, _PAL_CHIM = _base_de("Medianoche"), _base_de("Chimenea")
+_base_torm = hacer_efecto("Tormenta lejanaOla", _PAL_TORM, "Ola")
+_base_azul = hacer_efecto("Azul profundoOla", _PAL_AZUL, "Ola")
+_base_media = hacer_efecto("MedianocheOla", _PAL_MEDIA, "Ola")
+_base_chim = hacer_efecto("ChimeneaDeriva", _PAL_CHIM, "Deriva")
+BLANCO_LUNA = (200, 210, 255)
+
+
+def e_relampago(i, t):
+    """Tormenta lejana: un destello blanco fuerte que salta 1 → 4 → 6 → 3 → 5."""
+    c = _base_torm(i, t)
+    e = _evento("relampago", t, 55, 11, 0.7)
+    if e is None:
+        return c
+    k = k_(i)
+    f = 0.0
+    for paso, luz in enumerate((0, 3, 5, 2, 4)):
+        if k == luz:
+            x = e - paso * 1.7
+            if 0 <= x <= 2.0:
+                f = max(f, math.sin(math.pi * x / 2.0) ** 2)
+    return entre(c, (235, 240, 255), f * 0.92)
+
+
+def e_ola_luz(i, t):
+    """Azul profundo: una luz blanca suave que recorre de la 1 a la 6."""
+    c = _base_azul(i, t)
+    e = _evento("ola_luz", t, 45, 9)
+    if e is None:
+        return c
+    return entre(c, BLANCO_LUNA, _campana(e, 1.2 + k_(i) * 1.1, 0.9) * 0.6)
+
+
+def e_fugaz(i, t):
+    """Medianoche: una estrella fugaz blanca que cruza de la 6 a la 1."""
+    c = _base_media(i, t)
+    e = _evento("fugaz", t, 70, 5, 0.8)
+    if e is None:
+        return c
+    return entre(c, BLANCO_LUNA, _campana(e, 0.8 + (5 - k_(i)) * 0.45, 0.4) * 0.55)
+
+
+def e_chispa(i, t):
+    """Chimenea: de vez en cuando una luz suelta una chispa amarilla suavecita."""
+    c = _base_chim(i, t)
+    e = _evento("chispa", t, 20, 2.5, 0.8)
+    if e is None or k_(i) != azar("chispa", "luz", int(t // 20)).randrange(6):
+        return c
+    return entre(c, (255, 200, 80), math.sin(math.pi * e / 2.5) ** 2 * 0.6)
+
+
+_ACENTOS = {
+    "Noches tranquilas": {
+        "acc_relampago": ("Tormenta lejana · Relámpago", "⛈️", "Noches tranquilas", "Muy rara vez, un destello blanco salta 1 → 4 → 6 → 3 → 5", _PAL_TORM + [BLANCO_LUNA], e_relampago, 0.2, False),
+        "acc_ola_luz": ("Azul profundo · Ola de luz", "🌊", "Noches tranquilas", "Cada tanto, una luz blanca recorre despacito de la 1 a la 6", _PAL_AZUL + [BLANCO_LUNA], e_ola_luz, 0.2, False),
+        "acc_fugaz": ("Medianoche · Estrella fugaz", "🌠", "Noches tranquilas", "Rara vez, una estrella blanca cruza de la 6 a la 1", _PAL_MEDIA + [BLANCO_LUNA], e_fugaz, 0.15, False),
+    },
+    "Cálido y acogedor": {
+        "acc_chispa": ("Chimenea · Chispas", "🪵", "Cálido y acogedor", "Fuego suave que de vez en cuando suelta una chispita", _PAL_CHIM + [(255, 200, 80)], e_chispa, 0.2, False),
+    },
+}
+# los pongo primero en su sección
+_orden = {}
+for _k, _v in EFECTOS.items():
+    if _v[2] in _ACENTOS and not any(_v[2] == _x[2] for _x in _orden.values() if _x[2] == _v[2]):
+        _orden.update(_ACENTOS[_v[2]])
+    _orden[_k] = _v
+EFECTOS.clear()
+EFECTOS.update(_orden)
+
+
+# ======================================================================
+#  BRÍGIDO: efectos fuertes
+# ======================================================================
+B = (255, 255, 255)
+R, A, V, M, AM, CI, NAR = (255, 0, 0), (0, 40, 255), (0, 255, 40), (255, 0, 200), (255, 200, 0), (0, 230, 255), (255, 90, 0)
+
+
+def _k(i):
+    return k_(i)
+
+
+def b_estrobo_blanco(i, t):
+    # ráfagas de estrobo: 1,5 s de flashes rápidos y 0,5 s de negro
+    f = t % 2.0
+    return B if f < 1.5 and int(t * 16) % 2 == 0 else NEGRO
+
+
+def b_estrobo_color(i, t):
+    n = int(t * 10)
+    if n % 2:
+        return NEGRO
+    return hsv(azar("estc", n // 2).random())
+
+
+def b_policia(i, t):
+    lado = _k(i) < 3
+    fase = int(t * 2) % 2  # medio segundo por lado
+    if lado != (fase == 0):
+        return NEGRO
+    sub = (t * 2) % 1
+    flash = (sub < 0.15) or (0.25 < sub < 0.4)
+    return (R if lado else A) if flash else NEGRO
+
+
+def b_persecucion(i, t):
+    pos = (t * 9) % N
+    d = (pos - _k(i)) % N
+    return escala(R, max(0, 1 - d / 1.6)) if d < 1.6 else NEGRO
+
+
+def b_doble(i, t):
+    k = _k(i)
+    d1, d2 = (t * 7 - k) % N, (-t * 7 - k) % N
+    a = max(0, 1 - d1 / 1.3)
+    b = max(0, 1 - ((k - (-t * 7)) % N) / 1.3)
+    return tuple(min(255, int(x)) for x in (255 * a, 40 * b, 120 * a + 255 * b))
+
+
+def b_pingpong(i, t):
+    x = (t * 6) % 10
+    pos = x if x < 5 else 10 - x
+    return entre(NEGRO, CI, max(0, 1 - abs(_k(i) - pos) * 1.2))
+
+
+def b_explosion(i, t):
+    f = t % 2.2
+    n = int(t // 2.2)
+    color = hsv(azar("expl", n).random())
+    if f < 0.12:
+        return B
+    return escala(entre(B, color, f / 0.5), max(0, 1 - (f - 0.12) / 1.8) ** 1.4)
+
+
+def b_tormenta(i, t):
+    base = (5, 5, 40)
+    n = int(t * 8)
+    r = azar("tormF", n)
+    if r.random() < 0.18 and r.randrange(6) == _k(i) or (r.random() < 0.04):
+        return B
+    return base
+
+
+def b_ruleta(i, t):
+    ciclo, f = divmod(t, 6)
+    elegida = azar("rul", int(ciclo)).randrange(N)
+    if f < 4:
+        # gira cada vez más lento
+        vueltas = 4 * f - 0.35 * f * f
+        pos = int(vueltas * 3) % N
+        return M if _k(i) == pos else NEGRO
+    return (B if int(f * 10) % 2 else M) if _k(i) == elegida else NEGRO
+
+
+def b_cruzado(i, t):
+    par = int(t * 5) % 3
+    on = int(t * 10) % 2 == 0
+    return (AM if par == 0 else M if par == 1 else CI) if on and _k(i) % 3 == par else NEGRO
+
+
+def b_sirena(i, t):
+    pos = (t * 3) % N
+    d = min((pos - _k(i)) % N, (_k(i) - pos) % N)
+    return escala(R, max(0.05, 1 - d / 1.5))
+
+
+def b_caos_rgb(i, t):
+    n = int(t * 8)
+    return (R, V, A, B, NEGRO)[azar("rgb", n, _k(i)).randrange(5)]
+
+
+def b_fuego(i, t):
+    r = azar("fuego", int(t * 12), _k(i)).random()
+    return entre((255, 30, 0), (255, 170, 0), r) if r > 0.1 else (120, 10, 0)
+
+
+def b_acido(i, t):
+    n = int(t * 12)
+    if n % 3 == 2:
+        return NEGRO
+    return V if (n + _k(i)) % 2 else M
+
+
+def b_cuenta(i, t):
+    f = t % 7
+    if f < 6:
+        return R if _k(i) >= int(f) else NEGRO
+    return B if int(f * 14) % 2 else NEGRO
+
+
+def b_laser(i, t):
+    pos = (t * 14) % N
+    d = (pos - _k(i)) % N
+    return entre(NEGRO, (180, 255, 255), max(0, 1 - d / 2.5)) if d < 2.5 else NEGRO
+
+
+def b_bomba(i, t):
+    f = t % 5
+    if f < 4:
+        rate = 2 + f * 3
+        return R if (f * rate) % 1 < 0.35 else NEGRO
+    return escala(B, 1 - (f - 4))
+
+
+def b_corazon(i, t):
+    f = (t * 1.6) % 1
+    v = max(0, 1 - f / 0.15) if f < 0.15 else (max(0, 1 - (f - 0.25) / 0.2) if 0.25 < f < 0.45 else 0)
+    return escala((255, 0, 60), v)
+
+
+def b_tsunami(i, t):
+    f = (t / 3) % 1
+    frente = f * (N + 3)
+    d = frente - _k(i)
+    if 0 <= d < 1:
+        return B
+    if 1 <= d < 4:
+        return escala(A, 1 - (d - 1) / 3)
+    return (0, 0, 20)
+
+
+def b_glitch(i, t):
+    n = int(t * 15)
+    r = azar("glitch", n, _k(i))
+    if r.random() < 0.08:
+        return (B, V, M, CI)[r.randrange(4)]
+    return (90, 0, 255)
+
+
+def b_drop(i, t):
+    """Sube la tensión 8 s y explota 4 s."""
+    f = t % 12
+    if f < 8:
+        rate = 1 + f
+        return escala((150, 0, 255), 0.25 + 0.75 * ((f * rate) % 1 < 0.3))
+    n = int(t * 10)
+    return (hsv(azar("drop", n, _k(i)).random()) if n % 2 else B)
+
+
+# Combinaciones fuertes: paleta × movimiento
+PALETAS_FUERTES = [
+    ("Rojo y negro", "🟥", [(255, 0, 0), (120, 0, 0)]),
+    ("Neón", "💗", [(255, 0, 160), (0, 220, 255), (140, 0, 255)]),
+    ("Fuego", "🔥", [(255, 40, 0), (255, 140, 0), (255, 220, 0)]),
+    ("Hielo", "🧊", [(255, 255, 255), (0, 200, 255), (0, 60, 255)]),
+    ("Tóxico", "☢️", [(0, 255, 40), (200, 255, 0), (0, 255, 160)]),
+    ("Chile", "🇨🇱", [(255, 0, 0), (255, 255, 255), (0, 40, 255)]),
+    ("Vaporwave", "🌴", [(255, 0, 200), (0, 255, 230), (255, 120, 0)]),
+    ("Oro y blanco", "👑", [(255, 170, 0), (255, 255, 255)]),
+]
+MOV_FUERTES = [
+    ("Estrobo", "Flashes fuertes intercalando los colores", 0.06),
+    ("Persecución", "Una luz corre rapidísimo por el círculo", 0.06),
+    ("Choque", "Dos luces chocan en el medio y explotan", 0.06),
+    ("Martillo", "Golpes de todas juntas al ritmo de 128", 0.06),
+]
+
+
+def hacer_fuerte(nombre, pal, mov):
+    if mov == "Estrobo":
+        def f(i, t):
+            n = int(t * 12)
+            return pal[(n // 2) % len(pal)] if n % 2 == 0 else NEGRO
+    elif mov == "Persecución":
+        def f(i, t):
+            pos = (t * 10) % N
+            d = (pos - k_(i)) % N
+            c = pal[int(t * 10 / N) % len(pal)]
+            return escala(c, 1 - d / 2) if d < 2 else NEGRO
+    elif mov == "Choque":
+        def f(i, t):
+            fr = (t * 1.2) % 1
+            k = k_(i)
+            if fr < 0.6:  # vienen de 1 y 6 hacia el centro
+                p = fr / 0.6 * 2.5
+                return pal[0] if abs(k - p) < 0.6 or abs((5 - k) - p) < 0.6 else NEGRO
+            return escala(B if fr < 0.68 else pal[-1], 1 - (fr - 0.6) / 0.4)
+    else:  # Martillo
+        def f(i, t):
+            beat = t * 128 / 60
+            n, fr = int(beat), beat % 1
+            return escala(pal[n % len(pal)], max(0, 1 - fr * 2.2))
+    return f
+
+
+_br = {
+    "b_estrobo": ("Estrobo blanco", "⚡", "Brígido", "Ráfagas de flashes blancos a todo", [B, (60, 60, 60)], b_estrobo_blanco, 0.05, False),
+    "b_estrobo_c": ("Estrobo de colores", "🌈", "Brígido", "Flashes rapidísimos, cada uno de otro color", [R, V, A, M], b_estrobo_color, 0.05, False),
+    "b_drop": ("El drop", "💣", "Brígido", "Sube la tensión 8 segundos y explota", [(150, 0, 255), B, M], b_drop, 0.05, False),
+    "b_policia": ("Policía", "🚨", "Brígido", "Rojo y azul con doble destello", [R, A], b_policia, 0.05, False),
+    "b_explosion": ("Explosión", "💥", "Brígido", "Estallido blanco que se apaga en un color", [B, (255, 120, 0), M], b_explosion, 0.05, False),
+    "b_persecucion": ("Persecución roja", "🏎️", "Brígido", "Una luz roja corre a mil por el círculo", [R, NEGRO], b_persecucion, 0.05, False),
+    "b_doble": ("Doble persecución", "🔄", "Brígido", "Dos luces corren en sentido contrario", [(255, 0, 120), (0, 40, 255)], b_doble, 0.05, False),
+    "b_laser": ("Láser", "🔫", "Brígido", "Un punto cian rapidísimo con cola", [(180, 255, 255), NEGRO], b_laser, 0.05, False),
+    "b_pingpong": ("Ping pong", "🏓", "Brígido", "Rebota de la 1 a la 6 y de vuelta", [CI, NEGRO], b_pingpong, 0.05, False),
+    "b_tormenta": ("Tormenta eléctrica", "🌩️", "Brígido", "Rayos blancos de verdad sobre azul oscuro", [(5, 5, 40), B], b_tormenta, 0.05, False),
+    "b_ruleta": ("Ruleta", "🎰", "Brígido", "Gira, frena y la ganadora parpadea", [M, B], b_ruleta, 0.05, False),
+    "b_cruzado": ("Rayos cruzados", "✖️", "Brígido", "Las parejas de enfrente se prenden en secuencia", [AM, M, CI], b_cruzado, 0.05, False),
+    "b_sirena": ("Sirena", "🔴", "Brígido", "Rojo girando como baliza", [R, (60, 0, 0)], b_sirena, 0.05, False),
+    "b_caos": ("Caos RGB", "🎲", "Brígido", "Rojo, verde, azul y blanco al azar", [R, V, A, B], b_caos_rgb, 0.05, False),
+    "b_fuego": ("Incendio", "🔥", "Brígido", "Fuego intenso que parpadea", [(255, 30, 0), (255, 170, 0)], b_fuego, 0.05, False),
+    "b_acido": ("Ácido", "🧪", "Brígido", "Verde y magenta estroboscópicos", [V, M], b_acido, 0.05, False),
+    "b_cuenta": ("Cuenta regresiva", "⏳", "Brígido", "Se apagan de a una y explota en blanco", [R, B], b_cuenta, 0.05, False),
+    "b_bomba": ("Bomba", "🧨", "Brígido", "Pitido rojo cada vez más rápido y ¡boom!", [R, B], b_bomba, 0.05, False),
+    "b_corazon": ("Corazón a mil", "❤️‍🔥", "Brígido", "Latido doble rojo intenso", [(255, 0, 60), NEGRO], b_corazon, 0.05, False),
+    "b_tsunami": ("Tsunami", "🌊", "Brígido", "Una ola blanca barre todo y deja azul", [B, A], b_tsunami, 0.05, False),
+    "b_glitch": ("Glitch", "👾", "Brígido", "Morado con fallas de colores al azar", [(90, 0, 255), V, M], b_glitch, 0.05, False),
+}
+for _mov, _desc, _cuadro in MOV_FUERTES:
+    for _n, (_nom, _em, _pal) in enumerate(PALETAS_FUERTES):
+        _br[f"bf_{_n}_{_mov[:4].lower()}"] = (f"{_nom} · {_mov}", _em, "Brígido combinado", _desc, _pal,
+                                              hacer_fuerte(_nom, _pal, _mov), _cuadro, False)
+EFECTOS.update(_br)
+SUB_BRIGIDO = {"Brígido": "Fuertes, rápidos y con todo", "Brígido combinado": "Colores fuertes × 4 movimientos"}
+
+
+# ======================================================================
+#  MÁS: vivos, tiernos y disco
+# ======================================================================
+PALETAS_EXTRA = {
+    "Vivos y alegres": [
+        ("Tutti frutti", "🍹", [(255, 40, 120), (255, 170, 0), (0, 220, 160), (140, 60, 255)]),
+        ("Arcoíris", "🌈", [(255, 0, 0), (255, 140, 0), (255, 230, 0), (0, 220, 60), (0, 120, 255), (160, 0, 255)]),
+        ("Caribe", "🏖️", [(0, 220, 255), (255, 120, 60), (0, 255, 170)]),
+        ("Flamenco", "💃", [(255, 0, 60), (255, 60, 160), (255, 110, 0)]),
+        ("Limonada rosa", "🍋", [(255, 220, 0), (255, 80, 160), (255, 150, 40)]),
+        ("Candy", "🍬", [(255, 60, 180), (0, 230, 230), (255, 230, 40)]),
+        ("Sandía", "🍉", [(255, 30, 70), (255, 110, 140), (40, 220, 80)]),
+        ("Primavera", "🌺", [(255, 80, 150), (120, 230, 60), (255, 200, 40), (170, 90, 255)]),
+    ],
+    "Tiernos": [
+        ("Algodón bebé", "🍼", [(255, 170, 200), (170, 200, 255)]),
+        ("Frutilla con crema", "🍓", [(255, 80, 110), (255, 190, 200), (255, 140, 160)]),
+        ("Durazno y menta", "🌱", [(255, 160, 120), (140, 255, 200)]),
+        ("Lila y celeste", "🎐", [(200, 150, 255), (140, 210, 255)]),
+        ("Malvavisco", "☁️", [(255, 200, 220), (230, 200, 255), (255, 220, 200)]),
+        ("Osito", "🧸", [(255, 170, 110), (230, 130, 90), (255, 200, 150)]),
+        ("Atardecer pastel", "🌤️", [(255, 170, 120), (255, 150, 190), (190, 160, 255)]),
+        ("Burbujas", "🫧", [(150, 220, 255), (220, 170, 255), (170, 255, 230)]),
+    ],
+}
+SUB_INVENTADOS.update({"Vivos y alegres": "Colores llenos de vida, que se mueven suave",
+                       "Tiernos": "Suavecitos y dulces"})
+for _grupo, _lista in PALETAS_EXTRA.items():
+    PALETAS[_grupo] = _lista
+    for _suf, _desc in MOVIMIENTOS:
+        for _n, (_nom, _em, _pal) in enumerate(_lista):
+            EFECTOS[f"inv_x{list(PALETAS_EXTRA).index(_grupo)}_{_n}_{_suf.lower()}"] = (
+                f"{_nom} · {_suf}", _em, _grupo, _desc, _pal, hacer_efecto(_nom + _suf, _pal, _suf), 0.3, False)
+
+PALETAS_DISCO = [
+    ("Studio 54", "🪩", [(255, 190, 40), (255, 255, 255), (255, 0, 170)]),
+    ("Miami", "🌴", [(255, 40, 170), (0, 230, 255)]),
+    ("Berlín", "🖤", [(255, 0, 0), (255, 255, 255)]),
+    ("Electro", "⚡", [(0, 60, 255), (150, 0, 255), (0, 230, 255)]),
+    ("Tropical", "🍍", [(255, 120, 0), (255, 0, 140), (0, 230, 100)]),
+    ("Arcoíris disco", "🌈", [(255, 0, 0), (255, 200, 0), (0, 220, 60), (0, 120, 255), (200, 0, 255)]),
+    ("Barbie", "💖", [(255, 0, 150), (255, 120, 200), (255, 255, 255)]),
+    ("Matrix", "💚", [(0, 255, 60), (0, 120, 30), (180, 255, 180)]),
+]
+MOV_DISCO = [
+    ("Bola de espejos", "Destellos que saltan de luz en luz", 0.05),
+    ("Pulso", "Todas laten juntas a 120 y cambian de color", 0.05),
+    ("Barrido", "El color avanza de a una con cada golpe", 0.05),
+    ("Par e impar", "Se turnan las pares y las impares", 0.05),
+    ("Escalera", "Se van llenando de la 1 a la 6 y empieza de nuevo", 0.05),
+    ("Giro", "Los colores giran rápido sin apagarse", 0.05),
+]
+BPM = 120
+
+
+def hacer_disco(nombre, pal, mov):
+    if mov == "Bola de espejos":
+        def f(i, t):
+            n, fr = divmod(t * 6, 1)
+            r = azar(nombre, int(n), k_(i))
+            base = escala(pal[k_(i) % len(pal)], 0.15)
+            if r.random() < 0.3:
+                return entre(base, pal[r.randrange(len(pal))], 1 - fr)
+            return base
+    elif mov == "Pulso":
+        def f(i, t):
+            b, fr = divmod(t * BPM / 60, 1)
+            return escala(pal[int(b) % len(pal)], max(0.08, 1 - fr * 1.5))
+    elif mov == "Barrido":
+        def f(i, t):
+            b = int(t * BPM / 60)
+            vuelta, paso = divmod(b, N)
+            return pal[(vuelta + (1 if k_(i) <= paso else 0)) % len(pal)]
+    elif mov == "Par e impar":
+        def f(i, t):
+            b, fr = divmod(t * BPM / 60, 1)
+            if (k_(i) + int(b)) % 2:
+                return escala(pal[(int(b) // 2) % len(pal)], 0.05)
+            return escala(pal[(int(b) // 2) % len(pal)], max(0.3, 1 - fr))
+    elif mov == "Escalera":
+        def f(i, t):
+            b = int(t * BPM / 60)
+            ciclo, paso = divmod(b, N + 1)
+            return pal[ciclo % len(pal)] if k_(i) < paso else NEGRO
+    else:  # Giro
+        def f(i, t):
+            return mezcla(t / 3 + k_(i) / N, pal)
+    return f
+
+
+SUB_BRIGIDO["Disco combinado"] = "Colores de disco × 6 movimientos al ritmo"
+for _mov, _desc, _cuadro in MOV_DISCO:
+    for _n, (_nom, _em, _pal) in enumerate(PALETAS_DISCO):
+        EFECTOS[f"dc_{_n}_{MOV_DISCO.index((_mov, _desc, _cuadro))}"] = (
+            f"{_nom} · {_mov}", _em, "Disco combinado", _desc, _pal, hacer_disco(_nom, _pal, _mov), _cuadro, False)
+
+
+# ---------- 🎨 Crea tu efecto: el usuario elige colores y movimiento ----------
+MOV_TRANQUILOS = [m for m, _ in MOVIMIENTOS]
+MOVS_MIO = ["Fijo"] + MOV_TRANQUILOS + [m for m, _, _ in MOV_DISCO] + [m for m, _, _ in MOV_FUERTES]
+ARCHIVO_MIO = os.path.join(AQUI, "mi_efecto.json")
+MIO = {"colores": [(255, 80, 150), (120, 80, 255), (255, 150, 60)], "mov": "Ola", "fn": None, "firma": None}
+
+
+def _fabricar_mio(colores, mov):
+    if mov == "Fijo":
+        return lambda i, t: mezcla((0.5 if i == TV else k_(i) / N), colores) if len(colores) > 1 else colores[0]
+    if mov in MOV_TRANQUILOS:
+        return hacer_efecto("mio" + mov, colores, mov)
+    if mov in [m for m, _, _ in MOV_DISCO]:
+        return hacer_disco("mio", colores, mov)
+    return hacer_fuerte("mio", colores, mov)
+
+
+def leer_mio():
+    import json
+    try:
+        d = json.load(open(ARCHIVO_MIO))
+        colores = [tuple(int(x) for x in c) for c in d["colores"]][:6] or MIO["colores"]
+        mov = d["mov"] if d.get("mov") in MOVS_MIO else "Ola"
+    except Exception:
+        colores, mov = MIO["colores"], MIO["mov"]
+    firma = (tuple(colores), mov)
+    if firma != MIO["firma"]:
+        MIO.update(colores=colores, mov=mov, firma=firma, fn=_fabricar_mio(list(colores), mov))
+
+
+def e_mio(i, t):
+    if MIO["fn"] is None:
+        leer_mio()
+    return MIO["fn"](i, t)
+
+
+EFECTOS["mi_efecto"] = ("Mi efecto", "🎨", "Creado por ti", "Los colores y el movimiento que tú elegiste",
+                        [(255, 80, 150), (120, 80, 255)], e_mio, 0.05, False)
+
+
+# ======================================================================
+#  🎧 DJ INTELIGENTE: escucha la canción y elige colores y movimientos
+# ======================================================================
+PAL_DJ = {
+    "tranquila": [p for g in ("Tiernos", "Atardeceres suaves", "Pastel", "Noches tranquilas") for _, _, p in PALETAS[g]],
+    "buena onda": [p for g in ("Vivos y alegres", "Océano y bosque") for _, _, p in PALETAS[g]] + [p for _, _, p in PALETAS_DISCO[:4]],
+    "fiesta": [p for _, _, p in PALETAS_DISCO] + [p for _, _, p in PALETAS_FUERTES],
+}
+ESTILOS_DJ = {
+    "tranquila": ["Ola que respira", "Gotas", "Marea", "Abrazo", "Pares que respiran", "Velitas"],
+    "buena onda": ["Paso a paso", "Parejas", "Ola con pulso", "Riel", "Escalera", "Ecualizador", "Mitades"],
+    "fiesta": ["Flash", "Persecución", "Estrobo de agudos", "Explosión", "Riel ida y vuelta", "Lluvia", "Gemelas"],
+}
+# sorpresas: pasan rara vez, duran 8 golpes y vuelven al efecto normal
+SORPRESAS = {
+    "tranquila": ["Pares e impares", "Espejo", "Solista suave", "Cascada"],
+    "buena onda": ["Pares e impares", "Espejo", "Opuestas", "Cascada", "Solista", "Ida y vuelta"],
+    "fiesta": ["Pares e impares", "Apagón", "Opuestas", "Solista", "Ida y vuelta", "Color total", "Espejo"],
+}
+PROB_SORPRESA = {"tranquila": 0.12, "buena onda": 0.2, "fiesta": 0.3}
+DJ = {"animo": "tranquila", "candidato": "tranquila", "desde": 0.0, "frase": -1, "pal": PAL_DJ["tranquila"][0],
+      "estilo": "Ola que respira", "forzado": None, "t": 0.0, "sorpresa": None}
+
+
+def _dj_actualizar(o, forzado):
+    """Una vez por cuadro: decide el ánimo (con calma, para no saltar) y cambia paleta/estilo cada 16 golpes."""
+    ahora = time.time()
+    if ahora - DJ["t"] < 0.03 and DJ["forzado"] == forzado:
+        return
+    DJ["t"] = ahora
+    an = o.animo()
+    if forzado and forzado != "experimental":
+        an = forzado
+    elif an == "silencio":
+        an = DJ["animo"]
+    if an != DJ["candidato"]:
+        DJ["candidato"], DJ["desde"] = an, ahora
+    cambio = DJ["candidato"] != DJ["animo"] and (ahora - DJ["desde"] > 10 or (forzado and forzado != "experimental"))
+    if cambio:
+        DJ["animo"] = DJ["candidato"]
+    loco = forzado == "experimental"
+    frase = o.golpes // (8 if loco else 16)
+    if cambio or frase != DJ["frase"] or DJ["forzado"] != forzado:
+        DJ["frase"], DJ["forzado"] = frase, forzado
+        r = random.Random(f"{frase}-{DJ['animo']}-{int(ahora // 600)}")
+        if loco:
+            DJ["pal"] = r.choice([p for l in PAL_DJ.values() for p in l])
+            DJ["estilo"] = r.choice([e for l in ESTILOS_DJ.values() for e in l])
+        else:
+            DJ["pal"] = r.choice(PAL_DJ[DJ["animo"]])
+            DJ["estilo"] = r.choice(ESTILOS_DJ[DJ["animo"]])
+    # ¿toca sorpresa en este bloque de 8 golpes?
+    bloque = o.golpes // 8
+    r = azar("sorpresa", bloque, DJ["animo"])
+    prob = 0.5 if loco else PROB_SORPRESA[DJ["animo"]]
+    if bloque > 0 and r.random() < prob:
+        DJ["sorpresa"] = r.choice(SORPRESAS["fiesta" if loco else DJ["animo"]])
+    else:
+        DJ["sorpresa"] = None
+
+
+def _dj(i, t, forzado=None):
+    o = OIDO
+    _dj_actualizar(o, forzado)
+    pal, est, k = DJ["pal"], DJ["estilo"], k_(i)
+    g, dg = o.golpes, o.desde_golpe()
+    col = pal[g % len(pal)]
+    bpm = o.bpm() or 100
+    beat = 60 / bpm
+    # drop: estallido blanco que barre del 1 al 6
+    dd = time.time() - o.t_drop
+    if dd < 1.2 and not forzado == "tranquila":
+        frente = dd / 0.12
+        if k <= frente < k + 1:
+            return BLANCO
+        if frente >= k + 1:
+            return escala(col, max(0.2, 1 - (frente - k) / 6))
+        return NEGRO
+    sor = DJ["sorpresa"]
+    if sor:
+        return _sorpresa(sor, k, g, dg, beat, col, pal, t)
+    if est == "Pares que respiran":  # 1-3-5 y 2-4-6 se turnan, suavecito
+        fase = 0.5 + 0.5 * math.sin(math.pi * (g + min(1.0, dg / beat)) / 2)
+        v = fase if k % 2 == 0 else 1 - fase
+        return escala(mezcla(t / 30 + k / N, pal), 0.25 + 0.6 * v * (0.5 + 0.5 * o.lenta))
+    if est == "Velitas":
+        r = azar("vel", int(t * 6), k).random()
+        return escala(mezcla(k / N + t / 60, pal), 0.35 + 0.25 * r + 0.3 * o.lenta)
+    if est == "Escalera":
+        return pal[(g // (N + 1)) % len(pal)] if k < g % (N + 1) else escala(pal[0], 0.05)
+    if est == "Ecualizador":
+        return mezcla(k / N, pal) if k < o.energia * N + 0.3 else NEGRO
+    if est == "Mitades":
+        lado = (k < 3) == (g % 2 == 0)
+        return escala(col, 0.3 + 0.7 * max(0.0, 1 - dg / beat)) if lado else escala(pal[0], 0.1)
+    if est == "Riel ida y vuelta":
+        frente = dg / (beat * 0.7) * N
+        pos = frente if g % 2 == 0 else 5 - frente
+        return escala(col, max(0.05, 1 - abs(pos - k) / 1.3))
+    if est == "Lluvia":
+        acum = escala(pal[0], 0.05)
+        for atras in range(3):
+            if azar("lluvdj", g - atras).randrange(N) == k:
+                acum = entre(acum, pal[(g - atras) % len(pal)], max(0.0, 1 - (dg + atras * beat) / (beat * 2.5)))
+        return acum
+    if est == "Gemelas":
+        return escala(col, 0.15 + 0.85 * max(0.0, 1 - dg / (beat * 0.8))) if k % 3 == g % 3 else escala(col, 0.04)
+    if est == "Ola que respira":
+        return escala(mezcla(t / 25 + k / N, pal), 0.35 + 0.45 * o.lenta + 0.2 * max(0.0, 1 - dg / (beat * 1.5)))
+    if est == "Gotas":
+        base = escala(mezcla(t / 40 + k / N, pal), 0.25 + 0.2 * o.lenta)
+        if azar("gota", g).randrange(N) == k:
+            return entre(base, pal[-1], max(0.0, 1 - dg / (beat * 2)))
+        return base
+    if est == "Marea":
+        lado = (k < 3) == (g % 2 == 0)
+        return escala(mezcla(t / 30 + (0 if lado else 0.5), pal), (0.4 + 0.6 * o.lenta) if lado else 0.25)
+    if est == "Abrazo":  # del centro hacia los lados (3-4 → 1-6), suave
+        d = min(abs(k - 2.5), 3) / 3
+        return escala(mezcla(t / 30 + d * 0.4, pal), max(0.2, 0.3 + 0.7 * o.lenta - d * 0.4))
+    if est == "Paso a paso":
+        return escala(pal[(g // N) % len(pal)], 1.0 if k == g % N else 0.15) if k != g % N else entre(pal[(g // N) % len(pal)], BLANCO, 0.2)
+    if est == "Parejas":
+        return escala(col, (0.35 + 0.65 * max(0.0, 1 - dg / beat)) if k % 3 == g % 3 else 0.1)
+    if est == "Ola con pulso":
+        return escala(mezcla(-t * bpm / 600 + k / N, pal), 0.4 + 0.6 * max(o.bajo, max(0.0, 1 - dg / beat)))
+    if est == "Riel":  # cada golpe manda una luz que recorre del 1 al 6
+        frente = dg / (beat * 0.8) * N
+        return escala(col, max(0.08, 1 - abs(frente - k) / 1.5))
+    if est == "Flash":
+        return escala(col, max(0.08, 1 - dg / 0.25))
+    if est == "Persecución":
+        pos = (g * 2 + dg / beat * 2) % N
+        d = (pos - k) % N
+        return escala(col, max(0.0, 1 - d / 1.5)) if d < 1.5 else escala(pal[0], 0.05)
+    if est == "Estrobo de agudos":
+        if o.agudo > 0.6 and azar("ag", int(t * 20), k).random() < o.agudo * 0.5:
+            return BLANCO
+        return escala(col, 0.15 + 0.6 * o.bajo)
+    # Explosión: desde el centro hacia el 1 y el 6 en cada golpe
+    d = abs(k - 2.5) - 0.5
+    frente = dg / 0.06
+    if d <= frente < d + 1:
+        return entre(col, BLANCO, 0.6)
+    return escala(col, max(0.05, 1 - (frente - d) / 5)) if frente >= d + 1 else escala(col, 0.05)
+
+
+def _sorpresa(nombre, k, g, dg, beat, col, pal, t):
+    golpe = max(0.0, 1 - dg / beat)
+    paso = g % 8
+    if nombre == "Pares e impares":  # 2-4-6, después 1-3-5
+        on = (k % 2 == 1) if g % 2 == 0 else (k % 2 == 0)
+        return escala(col, 0.3 + 0.7 * golpe) if on else NEGRO
+    if nombre == "Espejo":  # 1y6, 2y5, 3y4 (hacia adentro y hacia afuera)
+        par = [0, 1, 2, 1][g % 4]
+        return escala(col, 0.3 + 0.7 * golpe) if min(k, 5 - k) == par else NEGRO
+    if nombre == "Opuestas":  # 1y4, 2y5, 3y6
+        return escala(col, 0.3 + 0.7 * golpe) if k % 3 == g % 3 else NEGRO
+    if nombre == "Apagón":  # un golpe todo negro, el siguiente explota en blanco
+        if g % 2:
+            return NEGRO
+        return entre(col, BLANCO, golpe)
+    if nombre == "Cascada":  # se van llenando del 1 al 6 durante la sorpresa
+        lleno = (paso + min(1.0, dg / beat)) * 0.8
+        return mezcla(k / N + t / 40, pal) if k < lleno else NEGRO
+    if nombre in ("Solista", "Solista suave"):
+        sola = azar("solo", g).randrange(N)
+        if k == sola:
+            return entre(col, BLANCO, 0.5 if nombre == "Solista" else 0.15)
+        return escala(pal[0], 0.08 if nombre == "Solista" else 0.2)
+    if nombre == "Ida y vuelta":
+        pos = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1][g % 10]
+        return escala(col, 0.4 + 0.6 * golpe) if k == pos else NEGRO
+    # Color total: todas juntas, un color nuevo por golpe
+    return escala(hsv(azar("ct", g).random()), 0.2 + 0.8 * golpe)
+
+
+def e_dj_experimental(i, t):
+    return _dj(i, t, "experimental")
+
+
+def e_sorpresas(i, t):
+    """Sorpresas al ritmo: casi siempre una sorpresa distinta cada 8 golpes."""
+    o = OIDO
+    g, k = o.golpes, k_(i)
+    beat = 60 / (o.bpm() or 100)
+    nombre = azar("sor2", g // 8).choice([n for n in SORPRESAS["fiesta"]] + ["Cascada", "Solista suave"])
+    pal = [p for _, _, p in PALETAS_DISCO][(g // 8) % len(PALETAS_DISCO)]
+    return _sorpresa(nombre, k, g, o.desde_golpe(), beat, pal[g % len(pal)], pal, t)
+
+
+def e_dj(i, t):
+    return _dj(i, t)
+
+
+def e_dj_tierno(i, t):
+    return _dj(i, t, "tranquila")
+
+
+def e_dj_onda(i, t):
+    return _dj(i, t, "buena onda")
+
+
+def e_dj_fiesta(i, t):
+    return _dj(i, t, "fiesta")
+
+
+def estado_dj():
+    o = OIDO
+    est = ("✨ " + DJ["sorpresa"]) if DJ["sorpresa"] else DJ["estilo"]
+    return {"animo": DJ["animo"], "estilo": est, "bpm": o.bpm(), "volumen": round(o.largo, 2)}
+
+
+# ---------- más efectos con la música (riel del 1 al 6) ----------
+ATARDECER_M = [(255, 100, 20), (255, 40, 100), (170, 30, 200)]
+PASTEL_M = [(255, 150, 200), (170, 190, 255), (255, 190, 150), (180, 255, 210)]
+
+
+def m2_corazon(i, t):
+    o = OIDO
+    dg = o.desde_golpe()
+    v = max(0.0, 1 - dg / 0.12) if dg < 0.12 else (max(0.0, 1 - (dg - 0.2) / 0.25) * 0.7 if 0.2 < dg < 0.45 else 0)
+    return escala((255, 0, 70), 0.1 + 0.9 * v)
+
+
+def m2_lluvia(i, t):
+    o = OIDO
+    acum = (0, 0, 10)
+    for atras in range(4):  # las últimas 4 gotas se van apagando
+        g = o.golpes - atras
+        if azar("lluv", g).randrange(N) == k_(i):
+            edad = o.desde_golpe() + atras * 0.4
+            acum = entre(acum, hsv(azar("lluvc", g).random(), 0.8), max(0.0, 1 - edad / 1.5))
+    return acum
+
+
+def m2_riel(i, t):
+    o = OIDO
+    col = MEZCLA4[o.golpes % 4]
+    frente = o.desde_golpe() / 0.06
+    return escala(col, max(0.05, 1 - abs(frente - k_(i)) / 1.4))
+
+
+def m2_riel_vuelta(i, t):
+    o = OIDO
+    col = [MAGENTA, CELESTE, (255, 120, 0)][o.golpes % 3]
+    frente = o.desde_golpe() / 0.06
+    pos = frente if o.golpes % 2 == 0 else 5 - frente
+    return escala(col, max(0.05, 1 - abs(pos - k_(i)) / 1.4))
+
+
+def m2_ecualizador(i, t):
+    o = OIDO
+    nivel = o.energia * N
+    k = k_(i)
+    if k < nivel:
+        return mezcla(k / 8, [(0, 255, 60), (255, 220, 0), (255, 0, 0)])
+    return (0, 0, 0)
+
+
+def m2_ecualizador_centro(i, t):
+    o = OIDO
+    d = abs(k_(i) - 2.5) + 0.5
+    if d <= o.energia * 3.2:
+        return mezcla(d / 3.5, [(255, 0, 160), (120, 0, 255), (0, 200, 255)])
+    return NEGRO
+
+
+def m2_agudos(i, t):
+    o = OIDO
+    base = escala(mezcla(t / 20 + k_(i) / N, [(80, 0, 200), (0, 60, 200)]), 0.3 + 0.5 * o.bajo)
+    if o.agudo > 0.5 and azar("agu", int(t * 15), k_(i)).random() < o.agudo * 0.6:
+        return BLANCO
+    return base
+
+
+def m2_atardecer(i, t):
+    o = OIDO
+    return escala(mezcla(t / 30 + k_(i) / N, ATARDECER_M), 0.25 + 0.75 * o.energia)
+
+
+def m2_tierno(i, t):
+    o = OIDO
+    return escala(mezcla(o.golpes / 8 + k_(i) / N, PASTEL_M), 0.35 + 0.4 * o.lenta + 0.25 * _flash(o, 0.8))
+
+
+def m2_gemelas(i, t):
+    o = OIDO
+    par = o.golpes % 3
+    col = [(255, 0, 140), (0, 220, 255), (255, 200, 0)][(o.golpes // 3) % 3]
+    return escala(col, 0.2 + 0.8 * _flash(o, 0.4)) if k_(i) % 3 == par else escala(col, 0.04)
+
+
+def m2_ola_bpm(i, t):
+    o = OIDO
+    bpm = o.bpm() or 100
+    return escala(mezcla(-t * bpm / 240 + k_(i) / N, MEZCLA4), 0.4 + 0.6 * o.bajo)
+
+
+def m2_color_golpe(i, t):
+    o = OIDO
+    a, b = hsv(azar("cg", o.golpes - 1).random()), hsv(azar("cg", o.golpes).random())
+    return escala(entre(a, b, o.desde_golpe() / 0.3), 0.3 + 0.7 * o.lenta)
+
+
+def m2_mitades(i, t):
+    o = OIDO
+    lado = (k_(i) < 3) == (o.golpes % 2 == 0)
+    return escala((255, 0, 120) if lado else (0, 160, 255), 0.25 + 0.75 * _flash(o, 0.4) if lado else 0.15)
+
+
+def m2_escalera(i, t):
+    o = OIDO
+    paso = o.golpes % (N + 1)
+    col = MEZCLA4[(o.golpes // (N + 1)) % 4]
+    return col if k_(i) < paso else NEGRO
+
+
+def m2_neon(i, t):
+    o = OIDO
+    c = (255, 0, 200) if (k_(i) + o.golpes) % 2 else (0, 230, 255)
+    return escala(c, 0.15 + 0.85 * max(o.bajo, _flash(o, 0.3)))
+
+
+def m2_romantico(i, t):
+    o = OIDO
+    return escala(mezcla(t / 25 + k_(i) * 0.08, [(255, 0, 60), (255, 60, 140), (200, 0, 120)]), 0.2 + 0.6 * o.lenta + 0.2 * _flash(o, 0.6))
+
+
+def m2_fuego(i, t):
+    o = OIDO
+    altura = o.energia * N + 0.5
+    k = k_(i)
+    if k < altura:
+        r = azar("fm", int(t * 10), k).random()
+        return entre((255, 30, 0), (255, 200, 0), r * (1 - k / N))
+    return (40, 0, 0)
+
+
+def m2_espejos(i, t):
+    o = OIDO
+    if azar("esp", int(t * 12), k_(i)).random() < 0.1 + 0.5 * o.energia:
+        return hsv(azar("espc", int(t * 12), k_(i)).random(), 0.5)
+    return (10, 0, 25)
+
+
+def m2_arcoiris_vivo(i, t):
+    o = OIDO
+    return escala(hsv(t * (0.02 + 0.2 * o.lenta) + k_(i) / N), 0.3 + 0.7 * o.energia)
+
+
+def m2_drop(i, t):
+    """Suave mientras no pasa nada; cuando la canción explota, explosión del 1 al 6."""
+    o = OIDO
+    dd = time.time() - o.t_drop
+    if dd < 2:
+        frente = dd / 0.1
+        if k_(i) <= frente < k_(i) + 1:
+            return BLANCO
+        return hsv(azar("dropc", int(dd * 8), k_(i)).random()) if frente >= k_(i) + 1 else NEGRO
+    return escala((120, 0, 255), 0.2 + 0.5 * o.lenta + 0.3 * _flash(o, 0.3))
+
+
+_mus2 = {
+    "dj": ("DJ inteligente", "🎧", "DJ con IA", "Escucha la canción y elige solo: tierno si es lenta, bacán si es movida", [(255, 150, 200), (120, 0, 255), (0, 230, 255), (255, 200, 0)], e_dj, 0.04, True),
+    "dj_tierno": ("DJ tierno", "🧸", "DJ con IA", "Sigue el ritmo pero siempre suave y con colores tiernos", PASTEL_M, e_dj_tierno, 0.04, True),
+    "dj_onda": ("DJ buena onda", "😎", "DJ con IA", "Colores vivos que siguen cada golpe", [(255, 40, 120), (255, 170, 0), (0, 220, 160)], e_dj_onda, 0.04, True),
+    "dj_fiesta": ("DJ fiesta", "🔥", "DJ con IA", "Flashes, persecuciones y explosiones con la música", [(255, 0, 170), (255, 255, 255), (0, 60, 255)], e_dj_fiesta, 0.04, True),
+    "dj_experimental": ("DJ experimental", "🧪", "DJ con IA", "Mezcla todos los estilos cada 8 golpes y se tira hartas sorpresas", [(255, 0, 160), (0, 230, 255), (255, 200, 0), (120, 0, 255)], e_dj_experimental, 0.04, True),
+    "m2_sorpresas": ("Sorpresas al ritmo", "🎁", "Con la música", "2-4-6 y después 1-3-5, espejos, apagones, cascadas… una distinta cada 8 golpes", [(255, 0, 170), (0, 230, 255), BLANCO], e_sorpresas, 0.04, True),
+    "m2_corazon": ("Corazón al ritmo", "💓", "Con la música", "Late rojo con cada golpe", [(255, 0, 70), NEGRO], m2_corazon, 0.04, True),
+    "m2_lluvia": ("Lluvia de golpes", "🌧️", "Con la música", "Cada golpe prende una luz al azar que se apaga lento", [(255, 0, 140), (0, 200, 255), (255, 200, 0)], m2_lluvia, 0.04, True),
+    "m2_riel": ("Riel 1 → 6", "🚄", "Con la música", "Cada golpe manda una luz del 1 al 6", MEZCLA4, m2_riel, 0.03, True),
+    "m2_riel_vuelta": ("Riel ida y vuelta", "↔️", "Con la música", "Un golpe va del 1 al 6, el siguiente vuelve", [MAGENTA, CELESTE, (255, 120, 0)], m2_riel_vuelta, 0.03, True),
+    "m2_ecualizador": ("Ecualizador", "📊", "Con la música", "Más fuerte la música, más luces se prenden del 1 al 6", [(0, 255, 60), (255, 220, 0), (255, 0, 0)], m2_ecualizador, 0.04, True),
+    "m2_ecualizador_c": ("Ecualizador del centro", "🎚️", "Con la música", "Crece desde la 3 y 4 hacia la 1 y la 6", [(255, 0, 160), (120, 0, 255), (0, 200, 255)], m2_ecualizador_centro, 0.04, True),
+    "m2_agudos": ("Platillos", "✨", "Con la música", "Los platillos hacen destellos blancos", [(80, 0, 200), (0, 60, 200), BLANCO], m2_agudos, 0.04, True),
+    "m2_atardecer": ("Atardecer que canta", "🌅", "Con la música", "Colores de atardecer que brillan con la música", ATARDECER_M, m2_atardecer, 0.05, True),
+    "m2_tierno": ("Tierno al ritmo", "🧸", "Con la música", "Pasteles suaves que cambian con los golpes", PASTEL_M, m2_tierno, 0.05, True),
+    "m2_gemelas": ("Gemelas que bailan", "👭", "Con la música", "Parejas 1-4, 2-5, 3-6 en cada golpe", [(255, 0, 140), (0, 220, 255), (255, 200, 0)], m2_gemelas, 0.04, True),
+    "m2_ola_bpm": ("Ola al ritmo exacto", "🌊", "Con la música", "La ola gira a la velocidad de la canción", MEZCLA4, m2_ola_bpm, 0.05, True),
+    "m2_color_golpe": ("Un color por golpe", "🎨", "Con la música", "Todas juntas cambian de color en cada golpe", [(255, 0, 0), (0, 255, 100), (0, 100, 255)], m2_color_golpe, 0.04, True),
+    "m2_mitades": ("Mitades que se responden", "☯️", "Con la música", "1-2-3 y 4-5-6 se turnan con cada golpe", [(255, 0, 120), (0, 160, 255)], m2_mitades, 0.04, True),
+    "m2_escalera": ("Escalera musical", "🪜", "Con la música", "Cada golpe prende la siguiente, de la 1 a la 6", MEZCLA4, m2_escalera, 0.04, True),
+    "m2_neon": ("Neón que late", "💜", "Con la música", "Rosa y cian intercalados con el bajo", [(255, 0, 200), (0, 230, 255)], m2_neon, 0.04, True),
+    "m2_romantico": ("Lento romántico", "🌹", "Con la música", "Rojos y rosas suaves para canciones lentas", [(255, 0, 60), (255, 60, 140)], m2_romantico, 0.05, True),
+    "m2_fuego": ("Fuego que sube", "🔥", "Con la música", "Las llamas suben del 1 al 6 con el volumen", [(255, 30, 0), (255, 200, 0)], m2_fuego, 0.05, True),
+    "m2_espejos": ("Espejos al ritmo", "🪩", "Con la música", "Más música, más destellos de colores", [(10, 0, 25), (255, 180, 255), (180, 255, 255)], m2_espejos, 0.04, True),
+    "m2_arcoiris": ("Arcoíris vivo", "🌈", "Con la música", "El arcoíris se acelera cuando la canción sube", [(255, 0, 0), (0, 255, 0), (0, 0, 255)], m2_arcoiris_vivo, 0.05, True),
+    "m2_drop": ("Espera el drop", "💣", "Con la música", "Tranquilo hasta que la canción explota", [(120, 0, 255), BLANCO], m2_drop, 0.04, True),
+}
+EFECTOS.update(_mus2)
+
+
+# ---------- Bluetooth ----------
+def paquete(datos):
+    p = bytes(datos) + bytes(19 - len(datos))
+    x = 0
+    for b in p:
+        x ^= b
+    return p + bytes([x])
+
+
+def paquetes_color(r, g, b):
+    return [paquete([0x33, 0x05, 0x02, r, g, b]),
+            paquete([0x33, 0x05, 0x0D, r, g, b]),
+            paquete([0x33, 0x05, 0x15, 0x01, r, g, b, 0, 0, 0, 0, 0, 0xFF, 0x7F])]
+
+
+ENCENDER = paquete([0x33, 0x01, 0x01])
+VIVO = paquete([0xAA, 0x01])
+# brillo propio de la ampolleta al máximo: si alguien la bajó desde Casa/Siri, los colores se ven apagados
+BRILLO_MAX = paquete([0x33, 0x04, 0x64])
+
+ESTADO = {"modo": None, "t_base": 0.0, "t_ref": time.time(), "vel": 1.0, "brillo": 1.0}
+ARCHIVO_AJUSTES = os.path.join(AQUI, "ajustes.json")
+
+
+# los efectos tranquilos van 2,5 veces más rápido que como los diseñé (al usuario le parecían muy lentos)
+GRUPOS_TRANQUILOS = {"Mi pieza", "Vivos y alegres", "Tiernos", "Atardeceres suaves", "Noches tranquilas", "Pastel", "Océano y bosque", "Cálido y acogedor"}
+SIN_APURAR = {"p_buenas_noches", "p_despertar"}
+
+
+def rapidez_modo(m):
+    if m == "mi_efecto":
+        return 2.5 if MIO["mov"] in MOV_TRANQUILOS else 1.0
+    if m in EFECTOS and EFECTOS[m][2] in GRUPOS_TRANQUILOS and m not in SIN_APURAR:
+        return 2.5
+    return 1.0
+
+
+def tiempo_efecto():
+    """Tiempo del efecto, acelerado o frenado según la velocidad elegida (o congelado si está en Quieto)."""
+    if ESTADO.get("quieto"):
+        return ESTADO["t_base"]
+    return ESTADO["t_base"] + (time.time() - ESTADO["t_ref"]) * ESTADO["vel"] * rapidez_modo(ESTADO["modo"])
+
+
+def leer_ajustes():
+    import json
+    try:
+        a = json.load(open(ARCHIVO_AJUSTES))
+    except Exception:
+        return
+    vel = max(0.2, min(3.0, float(a.get("velocidad", 100)) / 100))
+    if abs(vel - ESTADO["vel"]) > 1e-3:
+        ESTADO["t_base"], ESTADO["t_ref"] = tiempo_efecto(), time.time()
+        ESTADO["vel"] = vel
+    ESTADO["brillo"] = max(0.03, min(1.0, float(a.get("brillo", 100)) / 100))
+    quieto = bool(a.get("quieto", False))
+    if quieto != bool(ESTADO.get("quieto")):
+        ESTADO["t_base"], ESTADO["t_ref"] = tiempo_efecto(), time.time()
+        ESTADO["quieto"] = quieto
+    leer_mio()
+
+
+CANDADO_CONEXION = None
+
+
+class Luz:
+    def __init__(self, nombre, direccion, lugar):
+        self.nombre, self.direccion, self.lugar = nombre, direccion, lugar
+        self.cliente = None
+        self.ultimo = None
+        self.estaba = False
+
+    async def asegurar(self):
+        global CANDADO_CONEXION
+        if self.cliente and self.cliente.is_connected:
+            return True
+        if self.estaba:
+            print(f"  {self.nombre}: se desconectó, la reconecto", flush=True)
+            self.estaba = False
+        if CANDADO_CONEXION is None:
+            CANDADO_CONEXION = asyncio.Lock()
+        try:
+            from bleak import BleakClient
+            async with CANDADO_CONEXION:  # de a una: macOS se enreda si se conectan varias a la vez
+                self.cliente = BleakClient(self.direccion, timeout=15, services=[SERVICIO])
+                await asyncio.wait_for(self.cliente.connect(), 25)
+            self.estaba = True
+            await self.cliente.write_gatt_char(CHAR, ENCENDER, response=False)
+            await self.cliente.write_gatt_char(CHAR, BRILLO_MAX, response=False)
+            print(f"  {self.nombre} conectada", flush=True)
+            self.ultimo = None
+            return True
+        except Exception as e:
+            print(f"  {self.nombre}: no conecta ({type(e).__name__}), reintento luego", flush=True)
+            self.cliente = None
+            return False
+
+    async def poner(self, rgb):
+        if rgb == self.ultimo:
+            return
+        try:
+            for p in paquetes_color(*rgb):
+                await self.cliente.write_gatt_char(CHAR, p, response=False)
+            self.ultimo = rgb
+        except Exception as e:
+            print(f"  {self.nombre}: se cortó ({type(e).__name__}: {e})", flush=True)
+            self.cliente = None
+
+
+async def cuidar(luz):
+    ultimo_vivo = 0
+    while True:
+        if not await luz.asegurar():
+            await asyncio.sleep(2)
+            continue
+        modo = ESTADO["modo"]
+        cuadro = 0.3
+        if modo in EFECTOS:
+            fn, cuadro = EFECTOS[modo][5], EFECTOS[modo][6]
+            try:
+                rgb = escala(fn(luz.lugar, tiempo_efecto()), ESTADO["brillo"])
+            except Exception as e:
+                print("  error en el efecto:", e, flush=True)
+                rgb = NEGRO
+            await luz.poner(tuple(int(max(0, min(255, x))) for x in rgb))
+        if time.time() - getattr(luz, "ultimo_pulso", 0) > 2:
+            # pulso de "sigo aquí" que las Govee esperan (la tele se corta sin esto)
+            try:
+                await luz.cliente.write_gatt_char(CHAR, VIVO, response=False)
+            except Exception:
+                pass
+            luz.ultimo_pulso = time.time()
+        if time.time() - ultimo_vivo > 6:
+            try:
+                await luz.cliente.write_gatt_char(CHAR, BRILLO_MAX, response=False)
+            except Exception:
+                pass
+            # pregunta si sigue ahí (con respuesta): si no contesta, la conexión quedó pegada
+            try:
+                await asyncio.wait_for(luz.cliente.write_gatt_char(CHAR, VIVO, response=True), 3)
+                luz.fallas = 0
+            except Exception as e:
+                luz.fallas = getattr(luz, "fallas", 0) + 1
+                if luz.fallas >= 2:
+                    print(f"  {luz.nombre}: no responde ({type(e).__name__}), la reconecto", flush=True)
+                    try:
+                        await asyncio.wait_for(luz.cliente.disconnect(), 5)
+                    except Exception:
+                        pass
+                    luz.cliente = None
+                    luz.fallas = 0
+            ultimo_vivo = time.time()
+        # la tele se desconecta si le mandamos demasiado: a ella le vamos más lento
+        await asyncio.sleep(max(0.25, min(cuadro, 0.3)) if luz.lugar == TV else min(cuadro, 0.3))
+
+
+async def vigilar_modo():
+    """Lee modo.txt y cambia de efecto al instante."""
+    global OIDO
+    ultimo = object()
+    while True:
+        leer_ajustes()
+        try:
+            m = open(ARCHIVO_MODO).read().strip()
+        except OSError:
+            m = "parar"
+        if m != ultimo:
+            ultimo = m
+            if m in EFECTOS:
+                if EFECTOS[m][7] and isinstance(OIDO, SinOido):
+                    try:
+                        OIDO = Oido()
+                        print("  🎤 micrófono encendido", flush=True)
+                    except Exception as e:
+                        print("  🎤 no pude usar el micrófono:", e, flush=True)
+                ESTADO["modo"], ESTADO["t_base"], ESTADO["t_ref"] = m, 0.0, time.time()
+                print(f"{EFECTOS[m][1]} {EFECTOS[m][0]}", flush=True)
+            else:
+                ESTADO["modo"] = None
+                print("⏹ parado", flush=True)
+        await asyncio.sleep(0.15)
+
+
+async def reporte_mic():
+    import json
+    n = 0
+    while True:
+        await asyncio.sleep(1)
+        n += 1
+        o = OIDO
+        if ESTADO["modo"] in EFECTOS and EFECTOS[ESTADO["modo"]][7]:
+            d = estado_dj()
+            d["t"] = time.time()
+            try:
+                with open(os.path.join(AQUI, "oido.json"), "w") as f:
+                    json.dump(d, f)
+            except OSError:
+                pass
+            if n % 10 == 0:
+                print(f"  🎤 energia={o.energia:.2f} bajo={o.bajo:.2f} golpes={o.golpes} bpm={o.bpm()} "
+                      f"animo={o.animo()} dj={DJ['animo']}/{DJ['estilo']}", flush=True)
+
+
+async def main():
+    luces = [Luz(n, d, i) for i, (n, d) in enumerate(CIRCULO)] + [Luz(TELE[0], TELE[1], TV)]
+    await asyncio.gather(vigilar_modo(), reporte_mic(), *(cuidar(l) for l in luces))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        if sys.argv[1] not in EFECTOS and sys.argv[1] != "parar":
+            sys.exit(f"No conozco el efecto '{sys.argv[1]}'. Opciones: {', '.join(EFECTOS)}")
+        open(ARCHIVO_MODO, "w").write(sys.argv[1])
+    print("💡 Motor de luces conectado. Cierra la ventana para apagarlo.", flush=True)
+    while True:  # nunca para: si algo falla, vuelve a empezar
+        try:
+            asyncio.run(main())
+        except KeyboardInterrupt:
+            break
+        except Exception as e:
+            print("Reiniciando por un error:", e, flush=True)
+            time.sleep(3)
