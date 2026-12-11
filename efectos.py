@@ -109,6 +109,30 @@ class Oido:
         self.centro = 0.3         # 0 = sonido grave/oscuro, 1 = brillante
         self.golpes_largos = []   # horas de los últimos 32 golpes, para calcular el BPM
         self.t_drop = 0.0
+        # seguidor de beat: adivina cuándo viene el próximo golpe (aunque el bombo no suene)
+        self.beat_n = 0
+        self.t_ult = 0.0          # hora del último beat (adivinado)
+        self.t_prox = 0.0         # hora del próximo beat (adivinado)
+        self.confianza = 0.0      # 0..1, qué tan seguro está del ritmo
+        self.acentos = [0.0] * 4  # fuerza del bajo en cada tiempo del compás (para saber cuál es el "1")
+        # tonalidad: mayor (alegre) o menor (triste/intensa)
+        self.buf = np.zeros(4096, dtype=np.float32)
+        self.ventana_g = np.hanning(4096)
+        f = np.arange(2049) * 22050 / 4096
+        ok = (f > 80) & (f < 2000)
+        self.notas_bins = np.where(ok)[0]
+        self.notas_pc = (np.round(12 * np.log2(f[ok] / 440.0)).astype(int) + 9) % 12   # 0 = Do
+        self.croma = np.ones(12) / 12
+        self.modo = 0.0           # -1 menor ... +1 mayor
+        self.n_cb = 0
+        may = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+        men = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+        self.perfiles = [(np.roll((may - may.mean()) / may.std(), k), 1) for k in range(12)] + \
+                        [(np.roll((men - men.mean()) / men.std(), k), -1) for k in range(12)]
+        self.bajo_lento = 0.0
+        self.agudo_lento = 0.0
+        self.e_ant, self.e_med, self.golpeado = 0.0, 1e-4, 0.3   # qué tan "golpeada" es la música (0 suave, 1 muy pegada)
+        self.b_ant, self.b_med = 0.0, 1e-4
         if en_vivo:
             import sounddevice as sd
             self.stream = sd.InputStream(channels=1, samplerate=22050, blocksize=512, callback=self._cb)
@@ -142,13 +166,39 @@ class Oido:
             self.t_golpe = ahora
             self.historia = (self.historia + [ahora])[-10:]
             self.golpes_largos = (self.golpes_largos + [ahora])[-32:]
+            self._golpe_oido(ahora, nb)
         self.b_prom = 0.9 * self.b_prom + 0.1 * b
+        self._avanzar_beats(ahora)
+        self.bajo_lento = 0.995 * self.bajo_lento + 0.005 * nb
+        # golpeado: cuánto salta el volumen y el bajo de un momento a otro (no depende de qué tan fuerte esté)
+        self.e_med = 0.995 * self.e_med + 0.005 * e
+        self.b_med = 0.995 * self.b_med + 0.005 * b
+        if self.e_med > 1e-4:
+            fl = 0.5 * abs(e - self.e_ant) / self.e_med + 0.5 * max(0.0, b - self.b_ant) / max(1e-9, self.b_med)
+            self.golpeado = 0.997 * self.golpeado + 0.003 * min(1.0, fl / 1.2)
+        self.e_ant, self.b_ant = e, b
+        # tonalidad (cada ~0.2 s, con una ventana larga para distinguir notas)
+        self.buf = np.concatenate([self.buf[len(x):], x.astype(np.float32)])[-4096:]
+        self.n_cb += 1
+        if self.n_cb % 8 == 0 and n > 0.08:
+            g = np.abs(np.fft.rfft(self.buf * self.ventana_g))
+            c = np.bincount(self.notas_pc, weights=g[self.notas_bins] ** 2, minlength=12)
+            if c.sum() > 1e-9:
+                c = c / c.sum()
+                self.croma = 0.97 * self.croma + 0.03 * c
+                z = (self.croma - self.croma.mean()) / (self.croma.std() + 1e-9)
+                puntajes = [(float((z * pf).mean()), m) for pf, m in self.perfiles]
+                mejor_may = max(v for v, m in puntajes if m == 1)
+                mejor_men = max(v for v, m in puntajes if m == -1)
+                d = max(-1.0, min(1.0, (mejor_may - mejor_men) * 4))
+                self.modo = 0.985 * self.modo + 0.015 * d   # ~12 s: el color no salta con cada acorde
         # agudos (3-8 kHz) y brillo del sonido
         a = float(espectro[70:186].sum())
         self.a_piso = a if a < self.a_piso else self.a_piso + (a - self.a_piso) * 0.0008
         self.a_pico = max(a, self.a_pico * 0.9993, self.a_piso * 2 + 1e-3)
         na = max(0.0, min(1.0, (a - self.a_piso) / max(1e-6, self.a_pico - self.a_piso)))
         self.agudo = max(na, self.agudo * 0.75)
+        self.agudo_lento = 0.995 * self.agudo_lento + 0.005 * na
         tot = float(espectro[1:200].sum())
         if tot > 1e-6 and n > 0.05:
             c = float((espectro[1:200] * np.arange(1, 200)).sum() / tot) / 60.0
@@ -158,6 +208,69 @@ class Oido:
         # "drop": de repente suena mucho más fuerte que el promedio
         if self.lenta > 0.6 and antes < 0.35 and ahora - self.t_drop > 8:
             self.t_drop = ahora
+
+    def _periodo(self):
+        v = self.bpm()
+        return 60.0 / v if v else 0.0
+
+    def _avanzar_beats(self, ahora):
+        P = self._periodo()
+        if not P:
+            self.confianza = max(0.0, self.confianza - 0.002)
+            return
+        if self.t_prox == 0.0 or ahora - self.t_prox > 4 * P:
+            self.t_ult, self.t_prox = ahora, ahora + P
+            return
+        while ahora >= self.t_prox:
+            self.beat_n += 1
+            self.t_ult, self.t_prox = self.t_prox, self.t_prox + P
+        if ahora - self.t_golpe > 3 * P:   # se fue el ritmo
+            self.confianza = max(0.0, self.confianza - 0.004)
+
+    def _golpe_oido(self, ahora, fuerza):
+        P = self._periodo()
+        if not P or self.t_prox == 0.0:
+            return
+        e1, e2 = ahora - self.t_ult, ahora - self.t_prox   # distancia al beat anterior / siguiente
+        antes = abs(e2) < abs(e1)          # el golpe llegó un poquito antes del beat adivinado
+        err = e2 if antes else e1
+        if abs(err) < 0.15 * P:   # cayó donde lo esperaba: ajusto un poquito el reloj
+            self.t_ult += 0.3 * err
+            self.t_prox += 0.3 * err
+            self.confianza = min(1.0, self.confianza + 0.10)
+            n = self.beat_n + (1 if antes else 0)
+            self.acentos[n % 4] = 0.9 * self.acentos[n % 4] + 0.1 * fuerza
+            if antes:          # llegó un poquito antes: cuento el beat ya
+                self.beat_n += 1
+                self.t_ult, self.t_prox = ahora, ahora + P
+        else:
+            self.confianza = max(0.0, self.confianza - 0.08)
+            if self.confianza < 0.25:   # perdido: me engancho a este golpe
+                self.beat_n += 1
+                self.t_ult, self.t_prox = ahora, ahora + P
+
+    def pulso(self):
+        """(número de beat, segundos desde ese beat, duración del beat). Usa el ritmo adivinado si está seguro."""
+        P = self._periodo()
+        if P and self.confianza > 0.35:
+            # adelanto de 80 ms: lo que se demora el Bluetooth en llegar a la ampolleta
+            d = max(0.0, time.time() + 0.08 - self.t_ult)
+            extra = int(d // P)
+            return self.beat_n + extra, d - extra * P, P
+        return self.golpes, self.desde_golpe(), P or 0.6
+
+    def compas(self):
+        """0 = el primer tiempo del compás (el más fuerte), 1, 2, 3."""
+        uno = max(range(4), key=lambda k: self.acentos[k])
+        return (self.pulso()[0] - uno) % 4
+
+    def vibra(self):
+        """(alegria 0..1, energia 0..1): de qué color "suena" la canción."""
+        bpm = self.bpm() or 100
+        alegria = 0.5 + 0.38 * self.modo + 0.45 * (self.centro - 0.3) + 0.15 * (self.agudo_lento - 0.25)
+        # si el ritmo no es parejo (gente hablando, ruido) no cuenta como energía
+        energia = 0.05 + ((self.golpeado - 0.04) * 5 + 0.25 * (bpm - 100) / 40) * (0.25 + 0.75 * self.confianza)
+        return max(0.0, min(1.0, alegria)), max(0.0, min(1.0, energia))
 
     def bpm(self):
         g = [x for x in self.golpes_largos if time.time() - x < 12]
@@ -172,17 +285,18 @@ class Oido:
             v *= 2
         while v > 180:
             v /= 2
+        if v > 135 and getattr(self, "golpeado", 1) < 0.3:   # música suave: seguro es la mitad
+            v /= 2
         return int(v)
 
     def animo(self):
-        """tranquila / buena onda / fiesta, según volumen, ritmo y brillo del sonido."""
+        """tranquila / buena onda / fiesta, según qué tan pegada y rápida es la canción."""
         if self.largo < 0.06:
             return "silencio"
-        bpm = self.bpm()
-        puntos = self.largo * 2 + (bpm - 90) / 60 * (1 if bpm else 0) + (self.centro - 0.3)
-        if puntos < 0.55:
+        en = self.vibra()[1]
+        if en < 0.35:
             return "tranquila"
-        if puntos < 1.1:
+        if en < 0.65:
             return "buena onda"
         return "fiesta"
 
@@ -191,7 +305,7 @@ class Oido:
 
 
 class SinOido:  # por si el micrófono no está disponible
-    energia = lenta = bajo = largo = agudo = 0.0
+    energia = lenta = bajo = largo = agudo = modo = confianza = 0.0
     centro = 0.3
     golpes = 0
     t_drop = 0.0
@@ -205,6 +319,15 @@ class SinOido:  # por si el micrófono no está disponible
 
     def desde_golpe(self):
         return 99.0
+
+    def pulso(self):
+        return 0, 99.0, 0.6
+
+    def compas(self):
+        return 0
+
+    def vibra(self):
+        return 0.5, 0.3
 
 
 OIDO = SinOido()
@@ -1819,15 +1942,80 @@ EFECTOS["mi_efecto"] = ("Mi efecto", "🎨", "Creado por ti", "Los colores y el 
 # ======================================================================
 #  🎧 DJ INTELIGENTE: escucha la canción y elige colores y movimientos
 # ======================================================================
+# Cada "vibra" es un punto (alegría, energía) con su color. La canción cae entre medio y se mezcla.
+VIBRAS = [
+    # alegría, energía, tono (0..1), nombre
+    (0.12, 0.85, 0.000, "🔴 Intensa"),
+    (0.30, 0.95, 0.965, "❤️‍🔥 Fuego"),
+    (0.55, 0.95, 0.880, "💖 Eléctrica"),
+    (0.85, 0.85, 0.090, "🧡 Fiesta dorada"),
+    (0.90, 0.55, 0.140, "💛 Feliz"),
+    (0.80, 0.40, 0.460, "💚 Fresca"),
+    (0.90, 0.15, 0.930, "💗 Tierna"),
+    (0.60, 0.10, 0.770, "🪻 Soñadora"),
+    (0.12, 0.15, 0.630, "💙 Melancólica"),
+    (0.20, 0.50, 0.760, "💜 Misteriosa"),
+    (0.50, 0.55, 0.540, "🩵 Relajada"),
+]
+VIBRA = {"tono": 0.93, "nombre": "💗 Tierna", "sat": 0.9, "t": 0.0, "ener": 0.3}
+
+
+def _vibra_actualizar(o, forzado=None):
+    ahora = time.time()
+    dt = min(0.5, ahora - VIBRA["t"]) if VIBRA["t"] else 0.0
+    VIBRA["t"] = ahora
+    if o.largo < 0.05:     # silencio: me quedo con el color que había
+        return
+    al, en = o.vibra()
+    if forzado == "tranquila":
+        en = min(en, 0.35)
+    elif forzado == "fiesta":
+        en = max(en, 0.75)
+    elif forzado == "buena onda":
+        en = min(max(en, 0.4), 0.7)
+    sx = sy = 0.0
+    mejor, dmin = VIBRAS[0][3], 9.0
+    for a, e, h, nom in VIBRAS:
+        d = (a - al) ** 2 + (e - en) ** 2
+        w = 1.0 / (d + 0.004) ** 2
+        sx += w * math.cos(2 * math.pi * h)
+        sy += w * math.sin(2 * math.pi * h)
+        if d < dmin:
+            mejor, dmin = nom, d
+    meta = (math.atan2(sy, sx) / (2 * math.pi)) % 1.0
+    dif = ((meta - VIBRA["tono"] + 0.5) % 1.0) - 0.5
+    VIBRA["tono"] = (VIBRA["tono"] + dif * min(1.0, dt * 0.35)) % 1.0   # cambia de color despacito (~3 s)
+    VIBRA["ener"] += (en - VIBRA["ener"]) * min(1.0, dt * 0.5)
+    VIBRA["sat"] = 0.62 + 0.38 * min(1.0, VIBRA["ener"] * 1.6)          # tranquila = más pastel
+    VIBRA["nombre"] = mejor
+
+
+def paleta_vibra(variante=0):
+    """Colores de la canción: el color principal en varios tonos, que se vea rico y no plano."""
+    h, s = VIBRA["tono"], VIBRA["sat"]
+    base = hsv(h, s, 1)
+    caliente = hsv(h - 0.035, min(1.0, s + 0.1), 1)     # un poquito más cálido
+    vecino = hsv(h + 0.07, s, 1)                         # el color del lado
+    brillo = hsv(h, s * 0.4, 1)                          # casi blanco, del mismo color (para los golpes)
+    profundo = hsv(h + 0.015, 1, 0.55)
+    if variante == 1:   # con su color amigo (contraste suave)
+        return [base, hsv(h + 0.14, s, 1), caliente, hsv(h + 0.14, s * 0.8, 1), brillo]
+    if variante == 2:   # degradado profundo → brillante
+        return [base, profundo, caliente, brillo, vecino]
+    return [base, caliente, vecino, base, brillo, profundo]
+
+
 PAL_DJ = {
     "tranquila": [p for g in ("Tiernos", "Atardeceres suaves", "Pastel", "Noches tranquilas") for _, _, p in PALETAS[g]],
     "buena onda": [p for g in ("Vivos y alegres", "Océano y bosque") for _, _, p in PALETAS[g]] + [p for _, _, p in PALETAS_DISCO[:4]],
     "fiesta": [p for _, _, p in PALETAS_DISCO] + [p for _, _, p in PALETAS_FUERTES],
 }
 ESTILOS_DJ = {
-    "tranquila": ["Ola que respira", "Gotas", "Marea", "Abrazo", "Pares que respiran", "Velitas"],
-    "buena onda": ["Paso a paso", "Parejas", "Ola con pulso", "Riel", "Escalera", "Ecualizador", "Mitades"],
-    "fiesta": ["Flash", "Persecución", "Estrobo de agudos", "Explosión", "Riel ida y vuelta", "Lluvia", "Gemelas"],
+    "tranquila": ["Ola que respira", "Gotas", "Marea", "Abrazo", "Pares que respiran", "Velitas", "Latido", "Respiro al beat"],
+    "buena onda": ["Paso a paso", "Parejas", "Ola con pulso", "Riel", "Escalera", "Ecualizador", "Mitades",
+                   "Latido", "Compás", "Barrido exacto"],
+    "fiesta": ["Flash", "Persecución", "Estrobo de agudos", "Explosión", "Riel ida y vuelta", "Lluvia", "Gemelas",
+               "Compás", "Barrido exacto", "Contratiempo"],
 }
 # sorpresas: pasan rara vez, duran 8 golpes y vuelven al efecto normal
 SORPRESAS = {
@@ -1857,7 +2045,7 @@ def _dj_actualizar(o, forzado):
     if cambio:
         DJ["animo"] = DJ["candidato"]
     loco = forzado == "experimental"
-    frase = o.golpes // (8 if loco else 16)
+    frase = o.pulso()[0] // (8 if loco else 16)
     if cambio or frase != DJ["frase"] or DJ["forzado"] != forzado:
         DJ["frase"], DJ["forzado"] = frase, forzado
         r = random.Random(f"{frase}-{DJ['animo']}-{int(ahora // 600)}")
@@ -1865,10 +2053,13 @@ def _dj_actualizar(o, forzado):
             DJ["pal"] = r.choice([p for l in PAL_DJ.values() for p in l])
             DJ["estilo"] = r.choice([e for l in ESTILOS_DJ.values() for e in l])
         else:
-            DJ["pal"] = r.choice(PAL_DJ[DJ["animo"]])
+            DJ["variante"] = r.choice([0, 0, 1, 2])
             DJ["estilo"] = r.choice(ESTILOS_DJ[DJ["animo"]])
+    _vibra_actualizar(o, forzado)
+    if not loco:
+        DJ["pal"] = paleta_vibra(DJ.get("variante", 0))
     # ¿toca sorpresa en este bloque de 8 golpes?
-    bloque = o.golpes // 8
+    bloque = o.pulso()[0] // 8
     r = azar("sorpresa", bloque, DJ["animo"])
     prob = 0.5 if loco else PROB_SORPRESA[DJ["animo"]]
     if bloque > 0 and r.random() < prob:
@@ -1881,10 +2072,9 @@ def _dj(i, t, forzado=None):
     o = OIDO
     _dj_actualizar(o, forzado)
     pal, est, k = DJ["pal"], DJ["estilo"], k_(i)
-    g, dg = o.golpes, o.desde_golpe()
+    g, dg, beat = o.pulso()
     col = pal[g % len(pal)]
-    bpm = o.bpm() or 100
-    beat = 60 / bpm
+    bpm = 60 / beat
     # drop: estallido blanco que barre del 1 al 6
     dd = time.time() - o.t_drop
     if dd < 1.2 and not forzado == "tranquila":
@@ -1897,6 +2087,30 @@ def _dj(i, t, forzado=None):
     sor = DJ["sorpresa"]
     if sor:
         return _sorpresa(sor, k, g, dg, beat, col, pal, t)
+    fase = min(1.0, dg / beat)
+    if est == "Latido":  # como un corazón: pum-pum en cada beat
+        v = max(0.0, 1 - dg / 0.16) + 0.6 * max(0.0, 1 - abs(dg - 0.22) / 0.12)
+        uno = o.compas() == 0
+        return entre(escala(col, 0.22 + 0.78 * min(1.0, v)), BLANCO, 0.25 * v if uno else 0)
+    if est == "Respiro al beat":  # se va encendiendo justo antes del beat, como tomando aire
+        v = fase ** 2.5 if fase > 0.05 else 1 - fase / 0.05
+        return escala(mezcla(t / 40 + k / N * 0.3, pal), 0.25 + 0.65 * v)
+    if est == "Compás":  # el "1" del compás prende todo; los otros tiempos, las parejas 1y6, 2y5, 3y4
+        c = o.compas()
+        golpe = max(0.0, 1 - dg / (beat * 0.7))
+        if c == 0:
+            return entre(escala(col, 0.3 + 0.7 * golpe), pal[-1], golpe * 0.5)
+        return escala(pal[c % len(pal)], 0.25 + 0.75 * golpe) if min(k, 5 - k) == c - 1 else escala(pal[0], 0.07)
+    if est == "Barrido exacto":  # una luz cruza 1→6 justo en un beat, y vuelve en el siguiente
+        pos = fase * 5 if g % 2 == 0 else 5 - fase * 5
+        d = abs(pos - k)
+        punta = BLANCO if o.compas() == 0 and d < 0.5 else col
+        return escala(entre(col, punta, 1 - d), max(0.06, 1 - d / 1.4))
+    if est == "Contratiempo":  # en el beat 1-3-5, en el medio del beat 2-4-6 (con otro color)
+        medio = (dg + beat / 2) % beat
+        if k % 2 == 0:
+            return escala(col, max(0.08, 1 - dg / (beat * 0.45)))
+        return escala(pal[(g + 2) % len(pal)], max(0.08, 1 - medio / (beat * 0.45)) if dg > beat * 0.4 else 0.08)
     if est == "Pares que respiran":  # 1-3-5 y 2-4-6 se turnan, suavecito
         fase = 0.5 + 0.5 * math.sin(math.pi * (g + min(1.0, dg / beat)) / 2)
         v = fase if k % 2 == 0 else 1 - fase
@@ -2026,7 +2240,10 @@ def e_dj_fiesta(i, t):
 def estado_dj():
     o = OIDO
     est = ("✨ " + DJ["sorpresa"]) if DJ["sorpresa"] else DJ["estilo"]
-    return {"animo": DJ["animo"], "estilo": est, "bpm": o.bpm(), "volumen": round(o.largo, 2)}
+    r, g, b = hsv(VIBRA["tono"], VIBRA["sat"], 1)
+    return {"animo": DJ["animo"], "estilo": est, "bpm": o.bpm(), "volumen": round(o.largo, 2),
+            "vibra": VIBRA["nombre"], "color": "#%02x%02x%02x" % (r, g, b),
+            "a_tiempo": o.confianza > 0.35, "modo": round(o.modo, 2)}
 
 
 # ---------- más efectos con la música (riel del 1 al 6) ----------
@@ -2180,7 +2397,7 @@ def m2_drop(i, t):
 
 
 _mus2 = {
-    "dj": ("DJ inteligente", "🎧", "DJ con IA", "Escucha la canción y elige solo: tierno si es lenta, bacán si es movida", [(255, 150, 200), (120, 0, 255), (0, 230, 255), (255, 200, 0)], e_dj, 0.04, True),
+    "dj": ("DJ inteligente", "🎧", "DJ con IA", "Siente la vibra de la canción, elige su color y se adelanta al beat", [(255, 150, 200), (120, 0, 255), (0, 230, 255), (255, 200, 0)], e_dj, 0.04, True),
     "dj_tierno": ("DJ tierno", "🧸", "DJ con IA", "Sigue el ritmo pero siempre suave y con colores tiernos", PASTEL_M, e_dj_tierno, 0.04, True),
     "dj_onda": ("DJ buena onda", "😎", "DJ con IA", "Colores vivos que siguen cada golpe", [(255, 40, 120), (255, 170, 0), (0, 220, 160)], e_dj_onda, 0.04, True),
     "dj_fiesta": ("DJ fiesta", "🔥", "DJ con IA", "Flashes, persecuciones y explosiones con la música", [(255, 0, 170), (255, 255, 255), (0, 60, 255)], e_dj_fiesta, 0.04, True),
@@ -2410,7 +2627,9 @@ async def reporte_mic():
                 pass
             if n % 10 == 0:
                 print(f"  🎤 energia={o.energia:.2f} bajo={o.bajo:.2f} golpes={o.golpes} bpm={o.bpm()} "
-                      f"animo={o.animo()} dj={DJ['animo']}/{DJ['estilo']}", flush=True)
+                      f"animo={o.animo()} dj={DJ['animo']}/{DJ['estilo']} vibra={VIBRA['nombre']} "
+                      f"conf={o.confianza:.2f} modo={o.modo:+.2f} golpeado={getattr(o, 'golpeado', 0):.2f} "
+                      f"nivel={getattr(o, 'e_med', 0):.4f}", flush=True)
 
 
 async def main():

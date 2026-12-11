@@ -315,7 +315,7 @@ async function encenderMic() {
 }
 
 // ======================= Estado y bucle de luces =======================
-const VERSION = '3';
+const VERSION = '4';
 let D = null;                       // datos.json
 let ACT = null, AUTO = null, FIN_TEMP = 0;
 let BRILLO = guardado('brillo', 100), VEL = guardado('vel', 100), QUIETO = guardado('quieto', false);
@@ -381,6 +381,7 @@ function pintaModos() {
   if (FIN_TEMP) { const m = Math.ceil((FIN_TEMP - Date.now()) / 60000); h += `<span class="chip">⏲️ Se apaga en ${m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min'}</span>`; }
   if (DJ && ACT && D.efectos[ACT][5]) {
     const em = { 'tranquila': '🌙 Tranquila', 'buena onda': '😎 Buena onda', 'fiesta': '🔥 Fiesta' }[DJ.animo] || DJ.animo;
+    if (DJ.vibra && /^dj(_tierno|_onda|_fiesta)?$/.test(ACT)) h += `<span class="chip" style="border:2px solid ${DJ.color}">${DJ.vibra}</span>`;
     h += `<span class="chip">🎧 Escucho: ${em}${DJ.bpm ? ' · ' + DJ.bpm + ' BPM' : ''}${ACT.startsWith('dj') ? ' · ' + DJ.estilo : ''}</span>`;
     h += `<span class="chip">🎤 ${!audio ? 'micrófono apagado' : audio.ctx.state !== 'running' ? 'micrófono pausado: toca el efecto otra vez' : DJ.volumen < 0.03 ? 'no escucho música' : 'nivel ' + Math.round(DJ.volumen * 100) + '%'}</span>`;
   }
