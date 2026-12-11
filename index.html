@@ -136,7 +136,11 @@ class Luz {
       this.ch = await s.getCharacteristic(CARACT);
       await this.escribir(ENCENDER); await this.escribir(BRILLO_MAX);
       this.ultimo = null;
-    } catch (e) { this.ch = null; setTimeout(() => this.reconectar(), 4000); }
+    } catch (e) {
+      this.ch = null; this.fallas = (this.fallas || 0) + 1;
+      mostrarError(`${this.i === 6 ? 'Tele' : 'Luz ' + (this.i + 1)}: ${e.name} — ${e.message}`);
+      if (this.fallas < 6) setTimeout(() => this.reconectar(), 4000);
+    }
     this.conectando = false; pintaFocos();
   }
   escribir(p) { return this.ch.writeValueWithoutResponse ? this.ch.writeValueWithoutResponse(p) : this.ch.writeValue(p); }
@@ -178,8 +182,12 @@ async function conectarLuces() {
         filters: faltan.map(n => ({ name: n })).concat([{ namePrefix: 'GVH600D' }, { namePrefix: 'Govee_H605A' }]),
         optionalServices: [SERVICIO]
       });
-    } catch (e) { break; }  // la persona cerró la lista
+    } catch (e) {  // la persona cerró la lista (o el navegador no encontró nada)
+      if (e.name !== 'NotFoundError' || !/cancel/i.test(e.message)) mostrarError('Buscar: ' + e.name + ' — ' + e.message);
+      break;
+    }
     const i = lugarDe(dev);
+    mostrarError(`Elegiste "${dev.name}" → ${i < 0 ? 'no la reconozco' : (i === 6 ? 'Tele' : 'Luz ' + (i + 1))}. Conectando…`);
     if (i >= 0) await LUCES[i].conectar(dev);
   }
 }
@@ -194,6 +202,10 @@ function pintaFocos() {
   $('focos').innerHTML = LUCES.map(l => `<span class="foco ${l.ok ? 'ok' : ''}">${l.i === 6 ? '📺' : l.i + 1}</span>`).join('');
   const n = LUCES.filter(l => l.ok).length;
   $('bConectar').textContent = n === 7 ? '✓ Listas' : '🔌 Conectar';
+}
+function mostrarError(t) {
+  const a = $('aviso'); a.style.display = 'block';
+  a.innerHTML = (a.dataset.log = ((a.dataset.log || '') + '<div>' + esc(t) + '</div>').split('</div>').slice(-7).join('</div>'));
 }
 function avisoSinBluetooth() {
   const ios = /iPhone|iPad/.test(navigator.userAgent);
@@ -276,7 +288,7 @@ async function encenderMic() {
 }
 
 // ======================= Estado y bucle de luces =======================
-const VERSION = '1';
+const VERSION = '2';
 let D = null;                       // datos.json
 let ACT = null, AUTO = null, FIN_TEMP = 0;
 let BRILLO = guardado('brillo', 100), VEL = guardado('vel', 100), QUIETO = guardado('quieto', false);
