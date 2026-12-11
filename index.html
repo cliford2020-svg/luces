@@ -118,47 +118,68 @@ const VIVO = paquete([0xAA, 0x01]), BRILLO_MAX = paquete([0x33, 0x04, 0x64]);
 const paquetesColor = (r, g, b) => [paquete([0x33, 0x05, 0x02, r, g, b]), paquete([0x33, 0x05, 0x0D, r, g, b]),
   paquete([0x33, 0x05, 0x15, 0x01, r, g, b, 0, 0, 0, 0, 0, 0xFF, 0x7F])];
 
+// las luces se conectan DE A UNA (si se conectan varias a la vez el Bluetooth se enreda)
+let colaConexion = Promise.resolve();
+const conTiempo = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('no responde')), ms))]);
+const nombreLuz = i => i === 6 ? 'Tele' : 'Luz ' + (i + 1);
+
 class Luz {
-  constructor(i) { this.i = i; this.dev = null; this.ch = null; this.ultimo = null; this.ocupada = false; this.tPulso = 0; this.tBrillo = 0; this.tEnvio = 0; }
+  constructor(i) { this.i = i; this.dev = null; this.ch = null; this.ultimo = null; this.ocupada = false; this.tActivo = 0; this.tBrillo = 0; this.tEnvio = 0; this.espera = 2000; }
   get ok() { return !!this.ch }
   async conectar(dev) {
-    if (this.dev === dev && this.ch) return;
-    this.dev = dev;
-    dev.addEventListener('gattserverdisconnected', () => { this.ch = null; pintaFocos(); setTimeout(() => this.reconectar(), 1500); });
+    if (this.dev !== dev) {
+      this.dev = dev;
+      dev.addEventListener('gattserverdisconnected', () => { if (this.dev === dev) this.perdida(); });
+    }
     await this.reconectar();
   }
-  async reconectar() {
-    if (!this.dev || this.ch || this.conectando) return;
-    this.conectando = true;
-    try {
-      const srv = await this.dev.gatt.connect();
-      const s = await srv.getPrimaryService(SERVICIO);
-      this.ch = await s.getCharacteristic(CARACT);
-      await this.escribir(ENCENDER); await this.escribir(BRILLO_MAX);
-      this.ultimo = null;
-    } catch (e) {
-      this.ch = null; this.fallas = (this.fallas || 0) + 1;
-      mostrarError(`${this.i === 6 ? 'Tele' : 'Luz ' + (this.i + 1)}: ${e.name} — ${e.message}`);
-      if (this.fallas < 6) setTimeout(() => this.reconectar(), 4000);
-    }
-    this.conectando = false; pintaFocos();
+  perdida() {
+    this.ch = null; this.ocupada = false; pintaFocos();
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.reconectar(), this.espera);
+    this.espera = Math.min(15000, this.espera * 1.5);
+  }
+  reconectar() {
+    if (!this.dev || this.ch || this.enCola) return colaConexion;
+    this.enCola = true;
+    colaConexion = colaConexion.then(async () => {
+      try {
+        const srv = await conTiempo(this.dev.gatt.connect(), 15000);
+        const s = await conTiempo(srv.getPrimaryService(SERVICIO), 8000);
+        this.ch = await conTiempo(s.getCharacteristic(CARACT), 8000);
+        this.ultimo = null; this.espera = 2000;
+        await this.mandar([ENCENDER, BRILLO_MAX]); this.tBrillo = performance.now();
+      } catch (e) {
+        this.ch = null;
+        mostrarError(`${nombreLuz(this.i)}: no conecta (${e.message}), reintento solo`);
+        try { this.dev.gatt.disconnect(); } catch (x) { }
+        this.enCola = false; this.perdida(); pintaFocos(); return;
+      }
+      this.enCola = false; pintaFocos();
+    });
+    return colaConexion;
   }
   escribir(p) { return this.ch.writeValueWithoutResponse ? this.ch.writeValueWithoutResponse(p) : this.ch.writeValue(p); }
-  async mandar(lista) {  // manda paquetes sin pisarse
+  async mandar(lista) {  // manda paquetes sin pisarse; si la luz no contesta, la reconecta
     if (!this.ch || this.ocupada) return false;
     this.ocupada = true;
-    try { for (const p of lista) await this.escribir(p); } catch (e) { }
-    this.ocupada = false; return true;
+    try {
+      for (const p of lista) await conTiempo(this.escribir(p), 2500);
+      this.tActivo = performance.now(); this.ocupada = false; return true;
+    } catch (e) {
+      this.ocupada = false;
+      try { this.dev.gatt.disconnect(); } catch (x) { }
+      this.perdida(); return false;
+    }
   }
   async poner(r, g, b) {
     const ahora = performance.now(), clave = r + ',' + g + ',' + b, lista = [];
     if (clave !== this.ultimo) lista.push(...paquetesColor(r, g, b));
-    if (ahora - this.tPulso > 2000) { lista.push(VIVO); }
-    if (ahora - this.tBrillo > 6000) { lista.push(BRILLO_MAX); }
+    else if (ahora - this.tActivo > 2000) lista.push(VIVO);          // "sigo aquí" solo si estaba quieta
+    if (ahora - this.tBrillo > 30000 && clave === this.ultimo) { lista.push(BRILLO_MAX); }
     if (!lista.length) return;
     if (await this.mandar(lista)) {
-      if (clave !== this.ultimo) this.ultimo = clave;
-      if (lista.includes(VIVO)) this.tPulso = ahora;
+      this.ultimo = clave;
       if (lista.includes(BRILLO_MAX)) this.tBrillo = ahora;
     }
   }
@@ -263,11 +284,18 @@ def dj():
 
 // ======================= Micrófono =======================
 let audio = null;
+let ctxAudio = null;
+function despertarAudio() {  // se llama directo desde el toque
+  if (!ctxAudio) ctxAudio = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctxAudio.state !== 'running') ctxAudio.resume();
+}
 async function encenderMic() {
-  if (audio) { if (audio.ctx.state === 'suspended') audio.ctx.resume(); return; }
+  if (audio) { if (audio.ctx.state !== 'running') audio.ctx.resume(); return; }
   try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('este navegador no deja usar el micrófono');
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = ctxAudio || new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state !== 'running') await ctx.resume();
     const fuente = ctx.createMediaStreamSource(stream);
     const proc = ctx.createScriptProcessor(2048, 1, 1);
     const paso = Math.max(1, Math.round(ctx.sampleRate / 22050));
@@ -282,13 +310,12 @@ async function encenderMic() {
     fuente.connect(proc); proc.connect(ctx.destination);
     audio = { ctx, stream, proc };
   } catch (e) {
-    $('aviso').style.display = 'block';
-    $('aviso').textContent = '🎤 No pude usar el micrófono. Revisa que la app tenga permiso de micrófono.';
+    mostrarError('🎤 No pude usar el micrófono (' + e.name + ': ' + e.message + '). Revisa Configuración → Bluefy → Micrófono.');
   }
 }
 
 // ======================= Estado y bucle de luces =======================
-const VERSION = '2';
+const VERSION = '3';
 let D = null;                       // datos.json
 let ACT = null, AUTO = null, FIN_TEMP = 0;
 let BRILLO = guardado('brillo', 100), VEL = guardado('vel', 100), QUIETO = guardado('quieto', false);
@@ -303,7 +330,7 @@ function rebase() { tBase = tiempo(); tRef = performance.now(); }
 
 function prender(k) {
   ACT = k; tBase = 0; tRef = performance.now(); guardar('ultimo', k);
-  if (D.efectos[k] && D.efectos[k][5]) encenderMic();
+  if (D.efectos[k] && D.efectos[k][5]) { despertarAudio(); encenderMic(); }
   pinta(k);
 }
 function parar() { ACT = null; AUTO = null; pinta(null); pintaModos(); }
@@ -314,7 +341,7 @@ async function apagarTodo() {
 
 setInterval(() => {
   if (!PY || !ACT || !D.efectos[ACT]) return;
-  const cuadroSeg = Math.max(0.04, Math.min(0.3, D.efectos[ACT][6] || 0.1));
+  const cuadroSeg = Math.max(0.1, Math.min(0.3, D.efectos[ACT][6] || 0.1));
   let cols = null;
   const ahora = performance.now();
   for (const l of LUCES) {
@@ -355,6 +382,7 @@ function pintaModos() {
   if (DJ && ACT && D.efectos[ACT][5]) {
     const em = { 'tranquila': '🌙 Tranquila', 'buena onda': '😎 Buena onda', 'fiesta': '🔥 Fiesta' }[DJ.animo] || DJ.animo;
     h += `<span class="chip">🎧 Escucho: ${em}${DJ.bpm ? ' · ' + DJ.bpm + ' BPM' : ''}${ACT.startsWith('dj') ? ' · ' + DJ.estilo : ''}</span>`;
+    h += `<span class="chip">🎤 ${!audio ? 'micrófono apagado' : audio.ctx.state !== 'running' ? 'micrófono pausado: toca el efecto otra vez' : DJ.volumen < 0.03 ? 'no escucho música' : 'nivel ' + Math.round(DJ.volumen * 100) + '%'}</span>`;
   }
   $('modos').innerHTML = h;
   $('bAuto').classList.toggle('on', !!AUTO); $('bTemp').classList.toggle('on', !!FIN_TEMP); $('bQuieto').classList.toggle('on', QUIETO);
