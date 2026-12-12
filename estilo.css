@@ -98,3 +98,5 @@ background:linear-gradient(90deg,var(--viva) var(--p,50%),#0000 0) 0 100%/100% 4
 .ops .full{grid-column:1/-1}
 #hC{width:100%;min-height:48px;margin-top:10px;background:none;color:var(--medio);font-weight:600}
 @media (min-width:760px){#escenario{height:440px}.titular{margin-top:-96px}.fila{grid-auto-columns:184px}.grid{grid-template-columns:repeat(auto-fill,minmax(176px,1fr))}}
+#sala:has(#conexion:not([hidden])){padding-top:calc(env(safe-area-inset-top) + 54px)}
+#sala:has(#conexion:not([hidden])) #escenario{height:270px}
