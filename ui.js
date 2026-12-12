@@ -1,6 +1,6 @@
 "use strict";
 // La página. No sabe cómo se manejan las luces: eso lo hace motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION='17';
+const VERSION='18';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -231,8 +231,8 @@ function pintaModos() {
   if (S.auto) c.push(`Al azar: ${D.tipos[S.auto.tipo][0].toLowerCase()}, cada ${S.auto.cada} min`);
   if (S.temp > 0) { const m = Math.ceil(S.temp / 60); c.push('Se apaga en ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + m % 60 + ' min' : m + ' min')); }
   if (S.dj && S.actual) {
-    if (S.dj.vibra && /^(dj|pz_vibra)$/.test(S.actual)) c.push(`<i style="background:${S.dj.color}"></i>${esc(S.dj.vibra.replace(/^\S+\s/, ''))}`);
-    if (S.actual === 'dj' && S.dj.a_tiempo) c.push(esc(S.dj.estilo.replace('✨ ', '')));
+    if (S.actual === 'dj') { if (S.dj.genero || S.dj.parte) c.push(`<i style="background:${S.dj.color}"></i>${esc([S.dj.genero, S.dj.parte.toLowerCase()].filter(Boolean).join(', '))}`); }
+    else if (S.dj.vibra && S.actual === 'pz_vibra') c.push(`<i style="background:${S.dj.color}"></i>${esc(S.dj.vibra.replace(/^\S+\s/, ''))}`);
     c.push(S.dj.a_tiempo && S.dj.bpm ? `Pegado al ritmo, ${S.dj.bpm} BPM` : S.dj.volumen < .03 ? 'No escucho música' : 'Buscando el ritmo');
   }
   if (S.mic) c.push(esc(S.mic));

@@ -148,6 +148,9 @@ class Oido:
         self.P = 0.0                  # duración del beat (s)
         self.e_ant, self.e_med, self.golpeado = 0.0, 1e-4, 0.3   # qué tan "golpeada" es la música (0 suave, 1 muy pegada)
         self.b_ant, self.b_med = 0.0, 1e-4
+        # para entender la canción: volumen de ~0,4 s, reparto grave/medio/agudo y la nota que manda ahora
+        self.bombo_lento = 1e-9               # fuerza del bombo (43 a 130 Hz) en ~1 s
+        self.vol, self.reparto, self.notas = 0.0, np.ones(3) / 3, np.ones(12) / 12
         if en_vivo:
             import sounddevice as sd
             self.stream = sd.InputStream(device=aparato, channels=1, samplerate=22050, blocksize=512, callback=self._cb)
@@ -208,6 +211,10 @@ class Oido:
                         self.acentos[n_b % 4] = 0.9 * self.acentos[n_b % 4] + 0.1 * min(1.0, v)
             v = min(v, m + 4 * d)
             self.umbral[cual] = [m + 0.015 * (v - m), d + 0.015 * (abs(v - m) * 1.25 - d)]
+        self.vol += 0.055 * (e - self.vol)
+        self.bombo_lento += 0.025 * (float(z[0]) - self.bombo_lento)
+        tot3 = np.array([z[:3].sum(), z[3:5].sum(), z[5:].sum()])
+        self.reparto = 0.95 * self.reparto + 0.05 * tot3 / (tot3.sum() + 1e-12)
         self.bajo_corto += 0.02 * (nb - self.bajo_corto)      # ~1 s y ~20 s: para saber si la canción soltó el bajo
         self.bajo_base += 0.0012 * (nb - self.bajo_base)
         if self.n_cb % 20 == 0 and self.n_cb > 200:
@@ -229,6 +236,7 @@ class Oido:
             c = np.bincount(self.notas_pc, weights=g[self.notas_bins] ** 2, minlength=12)
             if c.sum() > 1e-9:
                 c = c / c.sum()
+                self.notas = 0.55 * self.notas + 0.45 * c      # rápido (~0,4 s): para seguir la melodía
                 self.croma = 0.97 * self.croma + 0.03 * c
                 z = (self.croma - self.croma.mean()) / (self.croma.std() + 1e-9)
                 puntajes = [(float((z * pf).mean()), m) for pf, m in self.perfiles]
@@ -341,8 +349,8 @@ class Oido:
         """(número de beat, segundos desde ese beat, duración del beat). Usa el ritmo adivinado si está seguro."""
         P = self.P
         if P and self.confianza > 0.35:
-            # adelanto de 80 ms: lo que se demora el Bluetooth en llegar a la ampolleta
-            d = max(0.0, time.time() + 0.08 - self.t_ult)
+            # adelanto de 120 ms: lo que se demora en llegar a la ampolleta (medido: entre 60 y 200 ms)
+            d = max(0.0, time.time() + 0.12 - self.t_ult)
             extra = int(d // P)
             return self.beat_n + extra, d - extra * P, P
         return self.golpes, self.desde_golpe(), 60.0 / (self.bpm() or 100)
@@ -402,6 +410,8 @@ class SinOido:  # por si el micrófono no está disponible
     historia = []
     bajo_corto = bajo_base = 0.0
     cuenta = {"bombo": 0, "caja": 0, "plat": 0}
+    P = vol = t_ult = 0.0
+    beat_n, golpeado, piso, bombo_lento, reparto, notas = 0, 0.2, 0.0, 0.0, (.33, .33, .33), (1 / 12,) * 12
 
     def bpm(self):
         return 0
@@ -2339,7 +2349,7 @@ def estado_dj():
     r, g, b = hsv(VIBRA["tono"], VIBRA["sat"], 1)
     return {"animo": DJ["animo"], "estilo": est, "bpm": o.bpm(), "volumen": round(o.largo, 2),
             "vibra": VIBRA["nombre"], "color": "#%02x%02x%02x" % (r, g, b),
-            "a_tiempo": o.confianza > 0.35, "modo": round(o.modo, 2)}
+            "a_tiempo": o.confianza > 0.35, "modo": round(o.modo, 2), **(MAESTRO.estado() if ESTADO["modo"] in ("dj", None) else {})}
 
 
 # ---------- más efectos con la música (riel del 1 al 6) ----------
@@ -4199,6 +4209,258 @@ for _clave in ("p_despertar", "p_buenas_noches"):      # estos dos ya servían p
 MOVS_MIO += list(CLASE_VIVA)
 
 
+# ======================================================================
+#  DJ QUE ENTIENDE LA CANCIÓN
+#  1) Tipo de música: dobla los golpes sobre un compás de 16 pasos y los compara con ritmos conocidos.
+#  2) Partes: compara el volumen, el bajo y los golpes de ahora con los del resto de la canción -> estrofa, subida, coro, pausa.
+#  3) Canción nueva: hubo un silencio o cambió el tempo -> colores nuevos.  El coro vuelve siempre con sus mismos colores.
+#  4) Los golpes de verdad (bombo, caja, platillos) y la melodía tocan focos encima del dibujo.
+# ======================================================================
+_x16 = lambda txt: [1.0 if c == "x" else .4 if c == "o" else 0.0 for c in txt]
+RITMOS = {   # nombre: (graves, medios)
+    "Reggaetón": (_x16("x...x...x...x..."), _x16("...x..x....x..x.")),
+    "Electrónica": (_x16("x...x...x...x..."), _x16("..o.x.o...o.x.o.")),
+    "Pop y rock": (_x16("x.......x.o....."), _x16("....x.......x...")),
+    "Trap": (_x16("x.....x...x....."), _x16("........x.......")),
+    "Cumbia": (_x16("x.....x.x.....x."), _x16("x.xxx.xxx.xxx.xx")),
+}
+# alegría, energía, colores de la estrofa, colores del coro.  Siempre varios colores que pelean entre ellos, nunca uno solo.
+_PAL_CANCION = [(a, e, _P(v), _P(c)) for a, e, v, c in (
+    (.2, .2, "3848e0 8038d0 20a0d8 e06890", "6040ff ff5890 30c8f0 ffa070"), (.3, .1, "28509c 7048c0 d87890 40b0c0", "4070ff c060ff ff90a0 60e0e0"),
+    (.8, .15, "ff8890 ffb070 b080f0 70c8d8", "ff6088 ffa848 a868ff 50d8d0"), (.6, .2, "ff7060 9058e0 ffb868 4890e0", "ff4878 ffb040 7850ff 40c0ff"),
+    (.2, .55, "d82060 3038c8 ff7030 20a0c0", "ff2060 4040ff ff9030 30e0e0"), (.4, .5, "a030e0 2070e8 ff5080 20c8b0", "e030ff 2890ff ff5060 40ffc0"),
+    (.8, .5, "ff6050 20b8b0 ffb030 a050e0", "ff4070 20e0c0 ffc020 8050ff"), (.65, .6, "ff4890 ffa030 3090ff 30d0a0", "ff30a0 ffb010 20a0ff 40f080"),
+    (.15, .9, "e01030 4020d0 ff6010 c020a0", "ff1030 3030ff ff8010 ff20c0"), (.4, .9, "c020e0 1060ff ff2070 10c0e0", "ff10d0 1080ff ff4030 10f0f0"),
+    (.6, .9, "ff2080 2060ff ffa010 20d0b0", "ff1090 10b0ff ffc000 50ff60"), (.85, .85, "ff5020 ff20a0 ffc020 20b0f0", "ff3030 ff30c0 ffd000 10d0ff"))]
+_FIGURAS = {   # parte tranquila y coro de cada tipo; mismos pasos que los estilos de club
+    "Reggaetón": (["25a . . 1b . . 6b . 25a . . 3c . . 4c .", "25a . . 6b . . 1b . 25a . . 4c . . 16c ."],
+                  ["25a/34c . . 16b . . 34b . 25a/16c . . 34b . . 16b .", "14a/36c . . 25b . . 25d . 36a/14c . . 25b . . 25d .",
+                   "123a/456c . . 25b . . 16b . 456a/123c . . 25b . . 34b .", "25a . . 16b . . 34b . 135a . . 246b . 1w 4w 6w"]),
+    "Electrónica": (["14a . 36b .", "25a . 14b .", "36a . 25b .", "14a 2c 36b 5c"],
+                    ["135a 46b 246c 13b", "135a 46b 246c 13b", "14a/25c 36b 25a/36c 14b", "123a 456b 123c 1w 456d 5w 123a 3w"]),
+    "Pop y rock": (["25a . 16b . 25a 3c 16b .", "25a . 34b . 25a 1c 34b ."],
+                   ["25a/34c . 16b/34d . 25a/34c 25a 16b/34d .", "135a . 246b . 135a 135c 246b .", "123a . 456b . 123c 123a 456d .", "135a . 246b . 14c 25c 36c 14w"]),
+    "Trap": (["25a . . . . . 3c . 16b . . . . . 4c .", "25a . . . . . 1c . 34b . . . . . 6c ."],
+             ["123456a . . 3c . . 25c . 16b/34d . . 2c . 5c 2c 5c", "135a . . 2c . . 135a . 246b . . . 1w 3w 5w 6w"]),
+    "Cumbia": (["25a . 1b 6b 34a . 1b 6b", "25a . 6c 1c 34a . 6c 1c"], ["25a/16c . 34b 34b 16a/34c . 25b 25b", "135a . 2b 4b 246a . 3b 5b"]),
+}
+_FIGURAS["Movida"] = (_FIGURAS["Pop y rock"][0], _FIGURAS["Electrónica"][1])
+
+
+class _Maestro(_Club):
+    def __init__(self):
+        super().__init__(["."], None, .3, 1.15)
+
+    def _partir(self):
+        super()._partir()
+        self.votos, self.genero, self.parte, self.cancion = {}, "", "", 0
+        self.hist, self.t_hist, self.t_parte, self.silencio = [], 0.0, 0.0, 0.0
+        self.P_cancion, self.t_cancion, self.figura, self.pal = 0.0, time.time(), 0, _PAL_CANCION[3]
+        self.nota, self.foco_voz, self.col_voz, self.b_voz, self.nivel, self.corrido = -1, 2.5, NEGRO, 0.0, .5, [0, 0]
+        self.tension, self.v_mudo, self.corre, self.pide = 0.0, 1.0, 0, [0, 0]
+
+    def c(self, j):
+        return getattr(self, "pal", _PAL_CANCION[3])[3 if getattr(self, "parte", "") == "Coro" else 2][int(j) % 4]
+
+    # --- entender ---
+    def _nueva(self, o, ahora):
+        al, en = o.vibra()
+        cerca = sorted(_PAL_CANCION, key=lambda p: (p[0] - al) ** 2 + .8 * (p[1] - en) ** 2 + (9 if p is self.pal else 0))
+        self.pal, self.cancion = random.choice(cerca[:3]), self.cancion + 1
+        self.votos, self.genero, self.parte, self.hist, self.t_cancion, self.P_cancion = {}, "", "", [], ahora, o.P
+        self.tension = 0.0
+
+    def _ritmo(self, o):
+        """Los golpes de los últimos compases, doblados en uno de 16 pasos, contra cada ritmo conocido."""
+        if not hasattr(o, "env_t"):
+            return
+        np = o.np
+        ok = o.env_t > 0
+        if ok.sum() < 250 or not o.P:
+            return
+        x = (o.env_t[ok] - .012 - o.t_ult) / o.P * 4 + 4 * (o.beat_n % 4)
+        cual, peso = np.round(x).astype(int) % 16, np.exp(-((x - np.round(x)) / .3) ** 2)
+        E = o.env[ok]
+        E = np.minimum(E, np.percentile(E, 98, axis=0) + 1e-9)
+        E = E / (E.mean(0) + 1e-9)
+        cuenta = np.bincount(cual, weights=peso, minlength=16) + 1e-9
+        G = np.bincount(cual, weights=peso * E[:, :2].mean(1), minlength=16) / cuenta
+        M = np.bincount(cual, weights=peso * E[:, 2:5].mean(1), minlength=16) / cuenta
+        zn = lambda v: (np.asarray(v) - np.mean(v)) / (np.std(v) + 1e-9)
+        G, M = zn(G), zn(M)
+        puntos = {}
+        for nom, (g, m) in RITMOS.items():
+            # lo medio también escucha el bombo (el chasquido), por eso se mira junto
+            mm = zn(np.asarray(m) + .55 * np.asarray(g))
+            puntos[nom] = max((.35 * float((G * np.roll(zn(g), rot)).mean()) + .65 * float((M * np.roll(mm, rot)).mean()), rot // 4) for rot in (0, 4, 8, 12))
+        for nom, (p, rot) in puntos.items():
+            v = self.votos.get(nom, 0.0)
+            self.votos[nom] = v + .3 * (p * (.8 if nom == "Cumbia" else 1) - v)
+        orden = sorted(self.votos, key=self.votos.get, reverse=True)
+        a, b = self.votos[orden[0]], self.votos[orden[1]]
+        if a > .6 and (a - b > .05 or orden[0] == self.genero):
+            self.genero = orden[0]
+        elif a < .5 and ahora_(self.t_cancion) > 14:
+            self.genero = "Movida"                 # hay ritmo, pero no se parece tanto a ninguno: mejor no inventar
+        self.corrido = [puntos[orden[0]][1], self.corrido[1] + 1 if puntos[orden[0]][1] == self.corrido[0] else 1]
+
+    def _partes(self, o, ahora):
+        """Cuatro veces por segundo: en qué parte de la canción vamos."""
+        # silencio = mucho más bajo que lo normal de ESTA canción; para volver tiene que subir harto sobre ese silencio
+        if self.parte == "Pausa" or not self.cancion:
+            self.v_mudo = min(self.v_mudo * 1.004, max(o.vol, 1e-5))
+            suena = o.vol > 1.7 * self.v_mudo and o.vol > .0004 or o.confianza > .5 and o.vol > 1.4 * self.v_mudo
+        else:
+            medio = sorted(x[0] for x in self.hist)[len(self.hist) // 2] if self.hist else -20
+            suena = o.vol > .0004 and math.log(max(1e-5, o.vol)) > medio - .9
+            self.v_mudo = max(o.vol, 1e-5)
+        self.silencio = 0.0 if suena else self.silencio + .25
+        callada = self.parte == "Pausa"
+        if self.silencio >= 1.5:
+            self.parte = "Pausa"
+        if suena and (callada or not self.cancion or (o.confianza > .75 and self.P_cancion and min(abs(o.P / self.P_cancion / m - 1) for m in (.5, 1, 2)) > .07)):
+            self._nueva(o, ahora)
+        if not suena:
+            return
+        if not self.P_cancion and o.confianza > .4:
+            self.P_cancion = o.P
+        fuerza = math.log(max(1e-5, o.vol))
+        self.hist = (self.hist + [(fuerza, float(o.reparto[0]), math.log(max(1e-12, o.bombo_lento)), float(o.reparto[2]))])[-480:]
+        ult = [sum(x[j] for x in self.hist[-10:]) / len(self.hist[-10:]) for j in range(4)]
+        cols = list(zip(*self.hist))
+        lugar = lambda j: sum(v < ult[j] for v in cols[j]) / len(cols[j])          # 0 = lo más bajo de la canción, 1 = lo más alto
+        rango = max(cols[0]) - min(cols[0])
+        self.nivel = .6 * lugar(0) + .2 * lugar(1) + .2 * lugar(3)
+        # subida: cada vez más fuerte, o sin bajo
+        m = len(self.hist)
+        crece = m > 40 and ult[0] - sum(x[0] for x in self.hist[-36:-24]) / 12 > .35 and ult[1] < .6 * sorted(cols[1])[m // 2]
+        # sigue sonando, pero le sacaron el bombo: viene algo
+        base = sorted(cols[2])[int(m * .4)]
+        sin_bombo = m > 60 and o.confianza > .3 and ult[2] < base - .9 and sum(x[2] for x in self.hist[-4:]) / 4 < base - .9 and ult[0] > sorted(cols[0])[m // 20] - .1
+        sin_bajo = o.confianza > .35 and o.bajo_base > .06 and o.bajo_corto < .45 * o.bajo_base
+        self.tension += ((1.0 if sin_bajo or sin_bombo or (crece and self.parte != "Coro") else 0.0) - self.tension) * .16
+        if m < 24:
+            quiere = "Intro"
+        elif self.tension > .55 and ahora - self.t_cancion > 12:
+            quiere = "Subida"
+        elif rango > .45 and (ahora - self.t_cancion > 20 or self.parte == "Subida") and self.nivel > (.5 if self.parte in ("Coro", "Subida") else .62):
+            quiere = "Coro"
+        else:
+            quiere = "Estrofa"
+        minimo = 2.0 if quiere == "Coro" and self.parte == "Subida" else 1.0 if self.parte in ("", "Pausa", "Intro") else 6.0
+        if quiere != self.parte and ahora - self.t_parte > minimo:
+            entra, self.parte, self.t_parte = quiere, quiere, ahora
+            self.figura += 1
+            if entra == "Coro":                    # entra el coro: una explosión desde el fondo hacia la puerta
+                for j, f in enumerate(("34", "25", "16")):
+                    self.golpe(f, entre(self.c(j), BLANCO, .6), 1.0, 2.2, en=j * .25)
+            self.repartir(.5 if entra == "Coro" else 2.0)
+
+    def repartir(self, dura=.4):
+        """Cada foco toma su color de fondo: nunca todos iguales."""
+        dib = ("011223", "010101", "012210", "001122", "023320", "031203")[(self.figura + int(self.b) // 16) % 6]
+        for k in range(N):
+            self.pintar(str(k + 1), self.c(int(dib[k])), dura=dura)
+
+    # --- tocar ---
+    def extra(self, o):
+        ahora = time.time()
+        if ahora - self.t_hist >= .25:
+            self.t_hist = ahora
+            self._partes(o, ahora)
+            if o.confianza > .4 and int(ahora * 4) % 6 == 0:
+                self._ritmo(o)
+        self.piso = {"Coro": .5, "Estrofa": .3, "Subida": .16, "Pausa": .22}.get(self.parte, .34)
+        if .3 < self.b % 1 < .7 and o.confianza > .35 and o.P and self.P < 1.5 * o.P:
+            # cuántos beats correr el dibujo para que su primer tiempo caiga en el "uno" de la canción
+            d = (o.pulso()[0] - int(self.b) - self.corrido[0]) % 4
+            self.pide = [d, self.pide[1] + 1 if d == self.pide[0] else 1]
+            if self.pide[1] > 60:
+                self.corre = d
+        # los golpes de verdad, encima del dibujo
+        for que in ("bombo", "caja", "plat"):
+            v = o.cuenta[que]
+            if v != self.oi.get(que, v) and self.parte not in ("Pausa",):
+                if que == "plat" and self.parte == "Coro":
+                    libres = [k for k in range(N) if self.b - self.golpes[k][1] > .6 * self.golpes[k][3]]
+                    if libres:
+                        self.golpe(str(random.choice(libres) + 1), self.tono("w"), .8, .4)
+                elif que == "caja" and o.confianza <= .35:
+                    self.golpe(("16", "34")[v % 2], self.c(2), 1.0, .9)
+                elif que == "bombo" and o.confianza <= .35:
+                    self.golpe(("25", "14", "36")[v % 3], self.c(v), 1.0, 1.1)
+            self.oi[que] = v
+        # la melodía: cuando cambia la nota que manda, la luz que la sigue camina a otro foco y otro color
+        n = o.notas
+        j = int(max(range(12), key=lambda q: n[q]))
+        if j != self.nota and float(n[j]) > .2 and self.b - self.b_voz > .45:
+            self.nota, self.b_voz = j, self.b
+            self.foco_voz = j * 5 / 11
+            self.col_voz = entre(self.c(1 + j % 3), BLANCO, .25)
+
+    def tocar(self, n):
+        beat = n // 4
+        if self.parte == "Pausa":
+            return
+        if n % 64 == 0:                            # cada 4 compases se reordenan los colores
+            self.figura += beat % 32 == 0
+            self.repartir()
+        if self.parte == "Subida":                 # tensión: pocas luces, cada vez más rápido y más claras
+            va = time.time() - self.t_parte
+            paso = 4 if va < 4 else 2 if va < 9 else 1
+            if n % paso == 0:
+                k = n // paso
+                self.golpe(str(k % 6 + 1), entre(self.c(k // 6), BLANCO, min(.7, va / 16)), 1.0, paso * .32)
+                if va > 9:
+                    self.golpe(str((k + 3) % 6 + 1), self.c(1 + k // 6), 1.0, paso * .32)
+            return
+        if OIDO.confianza <= .35:                  # sin ritmo claro mandan los golpes de verdad y la melodía
+            return
+        quieta = self.energia < .3 and self.genero not in ("Reggaetón", "Electrónica", "Cumbia")
+        if quieta:                                 # balada: dos focos enfrentados se pasan la luz, uno por compás
+            if n % 8 == 0:
+                k = n // 8
+                self.golpe(("14", "25", "36", "25")[k % 4], self.c(1 + k % 3), .9, 2.6)
+            return
+        suave_, fuerte = _FIGURAS.get(self.genero or "Movida", _FIGURAS["Movida"])
+        lista = fuerte if self.parte == "Coro" else suave_
+        # el "uno" del compás: lo dice el ritmo reconocido
+        q = (n + 4 * self.corre) % 1024
+        if self.parte == "Coro" and q % 128 >= 124:
+            self.golpe(("16", "25", "34", "25")[q % 4], self.tono("w"), 1.0, .5)
+            return
+        comp = lista[(q // 16 // 2 + self.figura) % len(lista)].split()
+        salto = 16 // len(comp)
+        if q % salto == 0:
+            x = comp[q % 16 // salto]
+            if x != ".":
+                for g in x.split("/"):
+                    self.golpe(g[:-1], self.tono(g[-1]), 1.0, self.cola_pasos * (1.2 if self.parte == "Coro" else 1.0))
+
+    def __call__(self, i, t):
+        col = super().__call__(i, t)
+        k, o = k_(i), OIDO
+        x = (self.b - self.b_voz) / 3.2
+        if 0 <= x < 1 and self.b_voz and self.parte != "Subida":       # la melodía pasa por encima, suave
+            voz = (.75 if self.energia < .3 or o.confianza <= .35 else .4) * (1 - suave(x)) * math.exp(-((k - self.foco_voz) / .95) ** 2) * min(1.0, (self.b - self.b_voz) / .2)
+            col = entre(col, self.col_voz, voz)
+        return col
+
+    def estado(self):
+        c = self.c(0)
+        en_silencio = self.parte == "Pausa" or not self.cancion or OIDO.confianza <= .35      # sin ritmo claro no se muestra nada
+        gen = "Balada" if self.energia < .3 and self.genero in ("", "Movida", "Pop y rock", "Trap") and OIDO.confianza > .35 else self.genero
+        return {"genero": "" if en_silencio else {"Movida": "Con ritmo"}.get(gen, gen), "parte": "" if en_silencio or self.parte == "Intro" else self.parte,
+                "color": "#%02x%02x%02x" % tuple(int(255 * (v / 255) ** (1 / 2.2)) for v in c)}
+
+
+ahora_ = lambda t: time.time() - t
+
+
+MAESTRO = _Maestro()
+EFECTOS["dj"] = ("DJ en vivo", "", "DJ en vivo", "Reconoce el ritmo, la estrofa, la subida y el coro, y cambia con la canción", _PAL_CANCION[10][3][:3], MAESTRO, 0.04, True)
+
+
 # ---------- Pintar (cada foco del color que tú quieras) y Tocar (los focos responden al dedo) ----------
 ARCHIVO_PINTURA = os.path.join(AQUI, "pintura.json")
 PINTURA = [list(c) for c in ((255, 0, 0), (0, 0, 255), (255, 0, 0), (0, 0, 255), (255, 0, 0), (0, 0, 255))]
@@ -4226,24 +4488,36 @@ EFECTOS["tocar"] = ("Tocando", "", "Creado por ti", "Los focos responden a tus d
 
 
 def ajuste_recomendado(k):
-    """(velocidad, brillo) con que parte cada efecto."""
-    return AJUSTE_REC.get(k, (100, 100))
+    """(velocidad, brillo) con que parte cada efecto.  Todos parten a tope; los de dormir ya vienen bajos (ver BAJITOS)."""
+    return AJUSTE_REC.get(k, (100, 100))[0], 100
 
 
 # ---------- De la pantalla a la pieza ----------
-# La página dibuja los colores con una curva (^1,3) que los hace más intensos y con más contraste.  A las ampolletas les
-# llegaba el color crudo, más lavado que el dibujo.  Aquí se les da la misma curva, y un poco más en los efectos que se
-# mueven, porque en la pieza la luz de los seis focos se mezcla y se pierde contraste.
-CURVA_GRUPO = {"Para el día a día": 1.0, "Ternura": 1.3, "Noche de a dos": 1.3, "Con estilo": 1.3, "Creado por ti": 1.3}
+# En la página los colores se ven más intensos y más claros de lo que llegaban a la pieza.  Aquí se arregla:
+#  - el color de cada foco se hace un poco más puro, sin bajarle la fuerza;
+#  - los focos a media fuerza suben (lo apagado sigue apagado), y si todo el efecto es bajito, sube entero.
+# Los que son para dormir no se tocan: esos tienen que ser bajos.
+BAJITOS = {"p_buenas_noches": 100, "p_despertar": 100, "es_dormirse": 70, "es_celu_f": 70, "es_bano_f": 60, "es_peli_f": 85, "es_hora": 100}   # clave -> fuerza %
+POT = {"modo": None, "tope": 1.0, "t": 0.0}
 
 
 def a_la_pieza(cols, modo):
-    """Los colores de los focos (todos juntos) -> lo que se le manda a cada ampolleta.  El foco más fuerte no baja."""
-    g = 1.3 if modo in FIJOS else CURVA_GRUPO.get(EFECTOS[modo][2], 1.55)
-    tope = max(max(c) for c in cols)
-    if g == 1.0 or tope <= 0:
-        return cols
-    return [tuple(tope * (max(0.0, v) / tope) ** g for v in c) for c in cols]
+    """Los colores de los focos (todos juntos) -> lo que se le manda a cada ampolleta."""
+    if modo in BAJITOS:
+        return [escala(c, BAJITOS[modo] / 100) for c in cols]
+    ahora, tope = time.time(), max(max(c) for c in cols) / 255
+    if POT["modo"] != modo:
+        POT.update(modo=modo, tope=max(tope, .4), t=ahora)
+    baja = math.exp(-max(0.0, min(1.0, ahora - POT["t"])) / 12)         # recuerda lo más fuerte de los últimos segundos
+    POT["tope"], POT["t"] = max(tope, .4, POT["tope"] * baja), ahora
+    sube, g = 1 / POT["tope"], 1.0 if EFECTOS[modo][2] == "Para el día a día" else 1.2
+    e = .8 if EFECTOS[modo][7] else .62
+    sale = []
+    for c in cols:
+        m = max(c)
+        p = min(1.0, m / 255 * sube) ** e * min(1.0, m / 4) if m > 0 else 0
+        sale.append(tuple(255 * p * (max(0.0, v) / m) ** g for v in c) if m > 0 else NEGRO)
+    return sale
 
 
 def colores_pieza(modo, t, brillo):
@@ -4258,6 +4532,25 @@ def colores_pieza(modo, t, brillo):
     return [tuple(int(max(0, min(255, round(v * brillo)))) for v in c) for c in a_la_pieza(cols, modo)]
 
 
+# Además de mezclar colores, la ampolleta tiene luz blanca propia, que alumbra más.  Se usa en los efectos quietos y en
+# los del día a día, cuando el color es un blanco (cálido o frío).  Grados medidos con los mismos números de la ampolleta.
+_BLANCOS = [(2200, 255, 147, 44), (2700, 255, 169, 87), (3000, 255, 180, 107), (3500, 255, 196, 137), (4000, 255, 209, 163),
+            (4500, 255, 219, 186), (5000, 255, 228, 206), (5500, 255, 236, 224), (6500, 255, 249, 253)]
+
+
+def grados_blanco(modo, rgb):
+    """(grados, fuerza %) si ese color se puede hacer con la luz blanca; si no, (0, 100)"""
+    m = max(rgb)
+    if m < 12 or not (modo in FIJOS or EFECTOS[modo][2] == "Para el día a día"):
+        return 0, 100
+    r, g, b = [v * 255 / m for v in rgb]
+    mejor = (99, 0)
+    for (ka, _, ga, ba), (kb, _, gb, bb) in zip(_BLANCOS, _BLANCOS[1:]):
+        for f in (0, .25, .5, .75, 1):
+            mejor = min(mejor, (math.hypot(g - ga - (gb - ga) * f, .7 * (b - ba - (bb - ba) * f)) + (255 - r), round((ka + (kb - ka) * f) / 50) * 50))
+    return (mejor[1], max(1, round(m / 2.55))) if mejor[0] < 16 else (0, 100)
+
+
 # ---------- Bluetooth ----------
 def paquete(datos):
     p = bytes(datos) + bytes(19 - len(datos))
@@ -4270,6 +4563,15 @@ def paquete(datos):
 def paquete_color(r, g, b):
     """El único formato que entienden las ampolletas H600D (medido: contestan y cambian solo con 0x0D)."""
     return paquete([0x33, 0x05, 0x0D, r, g, b])
+
+
+def paquete_blanco(grados):
+    """Luz blanca propia de la ampolleta (medido: contesta los grados que le pidieron)."""
+    return paquete([0x33, 0x05, 0x0D, 255, 255, 255, grados >> 8, grados & 255, 255, 255, 255])
+
+
+def paquete_brillo(pct):
+    return paquete([0x33, 0x04, max(1, min(100, int(pct)))])
 
 
 def paquetes_color(r, g, b):
@@ -4346,6 +4648,7 @@ class Luz:
         self.gracia = 0.0                      # hasta esta hora no se hace caso (recién la prendimos nosotros)
         self.desde, self.modo = NEGRO, None
         self.ordenes, self.t_orden, self.ultimo_pulso, self.fallas = 0, 0.0, 0.0, 0
+        self.nivel, self.fundia = 100, False   # brillo propio de la ampolleta
         self.mandados = self.llegaron = 0      # para saber si se están perdiendo colores
 
     async def asegurar(self):
@@ -4368,7 +4671,7 @@ class Luz:
             except Exception:
                 pass
             print(f"  {self.nombre} conectada", flush=True)
-            self.ultimo = None                 # OJO: conectarse no prende nada; solo prende un efecto
+            self.ultimo, self.nivel = None, 0  # OJO: conectarse no prende nada; solo prende un efecto
             return True
         except Exception as e:
             print(f"  {self.nombre}: no conecta ({type(e).__name__}), reintento luego", flush=True)
@@ -4408,13 +4711,20 @@ class Luz:
         except Exception:
             return True
 
-    async def poner(self, rgb):
+    async def poner(self, rgb, fundiendo=False):
         # primero pregunta y después manda el color: contesta cómo estaba ANTES, así se nota si otro la apagó
-        if rgb == self.ultimo or not self.libre():
+        if (rgb == self.ultimo and fundiendo == self.fundia) or not self.libre():
             return
-        color = paquetes_color(*rgb) if self.lugar == TV else [paquete_color(*rgb)]
+        if self.lugar == TV:
+            color = paquetes_color(*rgb)
+        else:
+            grados, nivel = grados_blanco(ESTADO["modo"], rgb) if ESTADO["modo"] in EFECTOS and not fundiendo else (0, 100)
+            color = [paquete_blanco(grados)] if grados else [paquete_color(*rgb)]
+            if nivel != self.nivel:            # la luz blanca se baja con el brillo propio de la ampolleta
+                color.insert(0, paquete_brillo(nivel))
+                self.nivel = nivel
         if await self.mandar(VIVO, *color):
-            self.ultimo, self.ultimo_pulso = rgb, time.time()
+            self.ultimo, self.ultimo_pulso, self.fundia = rgb, time.time(), fundiendo
             self.mandados += 1
 
 
@@ -4439,13 +4749,15 @@ async def atender(luz, cols, ahora):
         luz.desde = luz.ultimo if luz.ultimo and not luz.ajena and luz.prendida is not False else NEGRO
         if modo in EFECTOS:                    # eligieron un efecto: aquí sí se prende
             luz.ajena, luz.ultimo, luz.gracia = False, None, ahora + 1.5
+            luz.nivel = 100
             await luz.mandar(ENCENDER, BRILLO_MAX)
             return
     if cols and not luz.ajena:
         rgb = cols[luz.lugar]
-        if modo in FIJOS and ahora - ESTADO["t_modo"] < 1.6:          # los fijos entran fundiéndose con lo que había
+        fundiendo = modo in FIJOS and ahora - ESTADO["t_modo"] < 1.6
+        if fundiendo:          # los fijos entran fundiéndose con lo que había
             rgb = entre(luz.desde, rgb, suave((ahora - ESTADO["t_modo"]) / 1.5))
-        await luz.poner(tuple(int(max(0, min(255, x))) for x in rgb))
+        await luz.poner(tuple(int(max(0, min(255, x))) for x in rgb), fundiendo)
     elif modo == "apagar" and luz.ordenes < 4 and ahora - luz.t_orden > 0.4:   # varias veces, por si quedó un color en camino
         luz.ordenes, luz.t_orden, luz.ultimo = luz.ordenes + 1, ahora, None
         await luz.mandar(APAGAR)
@@ -4672,7 +4984,7 @@ async def reporte_mic():
                 pass
             if n % 10 == 0:
                 print(f"  🎤 energia={o.energia:.2f} bajo={o.bajo:.2f} golpes={o.golpes} bpm={o.bpm()} "
-                      f"animo={o.animo()} dj={DJ['animo']}/{DJ['estilo']} vibra={VIBRA['nombre']} "
+                      f"animo={o.animo()} dj={MAESTRO.genero or '?'}/{MAESTRO.parte or '?'} cancion={MAESTRO.cancion} vibra={VIBRA['nombre']} "
                       f"conf={o.confianza:.2f} modo={o.modo:+.2f} golpeado={getattr(o, 'golpeado', 0):.2f} "
                       f"nivel={getattr(o, 'e_med', 0):.4f}", flush=True)
 

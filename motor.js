@@ -13,6 +13,8 @@ function paquete(datos) {
 const ENCENDER = paquete([0x33, 0x01, 0x01]), APAGAR = paquete([0x33, 0x01, 0x00]);
 const VIVO = paquete([0xAA, 0x01]), BRILLO_MAX = paquete([0x33, 0x04, 0x64]);
 const paqueteColor = (r, g, b) => paquete([0x33, 0x05, 0x0D, r, g, b]);   // el único formato que entienden las ampolletas (medido)
+const paqueteBlanco = k => paquete([0x33, 0x05, 0x0D, 255, 255, 255, k >> 8, k & 255, 255, 255, 255]);   // la luz blanca propia, más potente
+const paqueteBrillo = n => paquete([0x33, 0x04, n]);
 const paquetesTele = (r, g, b) => [paquete([0x33, 0x05, 0x02, r, g, b]), paquete([0x33, 0x05, 0x0D, r, g, b]),
   paquete([0x33, 0x05, 0x15, 0x01, r, g, b, 0, 0, 0, 0, 0, 0xFF, 0x7F])];
 
@@ -45,7 +47,7 @@ class Luz {
         const srv = await conTiempo(this.dev.gatt.connect(), 15000);
         const s = await conTiempo(srv.getPrimaryService(SERVICIO), 8000);
         this.ch = await conTiempo(s.getCharacteristic(CARACT), 8000);
-        this.ultimo = null; this.espera = 2000;
+        this.ultimo = null; this.nivel = 0; this.espera = 2000;
         try {                                  // por aquí la ampolleta contesta si está prendida o apagada
           const a = await conTiempo(s.getCharacteristic(AVISOS), 4000);
           if (this.oye !== a) { this.oye = a; a.addEventListener('characteristicvaluechanged', ev => this.aviso(ev.target.value)); }
@@ -75,7 +77,7 @@ class Luz {
       this.perdida(); return false;
     }
   }
-  async prender() { this.ajena = false; this.ultimo = null; this.gracia = performance.now() + 1500; await this.mandar([ENCENDER, BRILLO_MAX]); }
+  async prender() { this.ajena = false; this.ultimo = null; this.gracia = performance.now() + 1500; this.nivel = 0; await this.mandar([ENCENDER, BRILLO_MAX]); }
   aviso(v) {
     if (v.byteLength < 3 || v.getUint8(0) !== 0xAA || v.getUint8(1) !== 1) return;
     const prendida = v.getUint8(2) === 1, ahora = performance.now();
@@ -86,13 +88,13 @@ class Luz {
       if (focos.filter(l => l.ajena && ahora - l.tAjena < 4000).length >= 2 || focos.every(l => l.ajena)) { apagarTodo(); avisar(); }
     } else if (prendida && this.ajena && ahora - this.tAjena > 3000) { this.ajena = false; this.ultimo = null; }
   }
-  async poner(r, g, b) {
-    const ahora = performance.now(), clave = r + ',' + g + ',' + b, lista = [];
+  async poner(r, g, b, grados = 0, nivel = 100) {
+    const ahora = performance.now(), clave = [r, g, b, grados].join(), lista = [], otro = this.i < 6 && nivel !== this.nivel;
     if (this.ajena) { if (ahora - this.tActivo > 1000) await this.mandar([VIVO]); return; }
-    if (clave !== this.ultimo) lista.push(VIVO, ...(this.i === 6 ? paquetesTele(r, g, b) : [paqueteColor(r, g, b)]));   // pregunta y después manda el color
+    if (clave !== this.ultimo || otro) lista.push(VIVO, ...(otro ? [paqueteBrillo(nivel)] : []), ...(this.i === 6 ? paquetesTele(r, g, b) : [grados ? paqueteBlanco(grados) : paqueteColor(r, g, b)]));   // pregunta y después manda el color
     else if (ahora - this.tActivo > 800) lista.push(VIVO);
     if (!lista.length) return;
-    if (await this.mandar(lista)) this.ultimo = clave;
+    if (await this.mandar(lista) && lista.length > 1) { this.ultimo = clave; if (this.i < 6) this.nivel = nivel; }
   }
 }
 const LUCES = [0, 1, 2, 3, 4, 5, 6].map(i => new Luz(i));
@@ -180,7 +182,8 @@ def cuadro(modo, t, brillo):
     return out
 
 def pieza(modo, t, brillo):
-    return [v for c in E.colores_pieza(modo, t, brillo) for v in c]
+    cols = E.colores_pieza(modo, t, brillo)
+    return [v for c in cols for v in c] + [v for c in cols for v in E.grados_blanco(modo, c)]
 
 def rapidez(m):
     return E.rapidez_modo(m)
@@ -241,7 +244,7 @@ async function encenderMic() {
 
 // ======================= Estado y bucle de luces =======================
 let ACT = null, AUTO = null, FIN_TEMP = 0, DJ = null;
-let BRILLO = 100, VEL = 100, QUIETO = guardado('quieto', false);
+let BRILLO = guardado('brillo', 100), VEL = 100, QUIETO = guardado('quieto', false);
 let MIO = guardado('mio', { colores: [[255, 80, 150], [120, 80, 255], [255, 150, 60]], mov: 'Ola' });
 let POR = guardado('porEfecto', {});          // lo que la persona eligió para cada efecto: {clave: [vel, brillo]}
 let tBase = 0, tRef = performance.now();
@@ -254,7 +257,7 @@ function rebase() { tBase = tiempo(); tRef = performance.now(); }
 function encender(k) {
   ACT = k; tBase = 0; tRef = performance.now();
   QUIETO = false; guardar('quieto', false);      // un efecto nuevo siempre parte moviéndose
-  [VEL, BRILLO] = POR[k] || D.efectos[k].slice(7, 9);
+  VEL = (POR[k] || [D.efectos[k][7]])[0];       // la intensidad es una sola para todo
   if (D.efectos[k][5]) { despertarAudio(); encenderMic(); }
   for (const l of LUCES) if (l.ok) l.prender();
 }
@@ -284,7 +287,7 @@ setInterval(() => {
     const l = LUCES[(j + nCompas) % 7];          // parte cada vez por otra
     if (!l.ok || l.ocupada || (l.i === 6 && ahora - l.tEnvio < 250)) continue;
     l.tEnvio = ahora;
-    l.poner(cols[l.i * 3], cols[l.i * 3 + 1], cols[l.i * 3 + 2]);
+    l.poner(cols[l.i * 3], cols[l.i * 3 + 1], cols[l.i * 3 + 2], cols[21 + l.i * 2], cols[22 + l.i * 2]);
   }
 }, 60);
 
@@ -319,13 +322,13 @@ const Motor = {
   },
   parar() { apagarTodo(); avisar(); },
   ajustar(que, v) {
-    if (que === 'velocidad') { rebase(); VEL = v; } else BRILLO = v;
+    if (que === 'velocidad') { rebase(); VEL = v; } else { BRILLO = v; guardar('brillo', v); }
     if (ACT) { POR[ACT] = [VEL, BRILLO]; guardar('porEfecto', POR); }
   },
   restablecer() {
     if (!ACT) return;
     delete POR[ACT]; guardar('porEfecto', POR);
-    rebase(); [VEL, BRILLO] = D.efectos[ACT].slice(7, 9); avisar();
+    rebase(); VEL = D.efectos[ACT][7]; BRILLO = 100; guardar('brillo', 100); avisar();
   },
   quieto(si) { rebase(); QUIETO = si; tRef = performance.now(); guardar('quieto', si); avisar(); },
   aleatorio(tipo, min) { AUTO = tipo ? { tipo, cada: min, prox: 0 } : null; avisar(); },
