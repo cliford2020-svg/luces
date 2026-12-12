@@ -12,7 +12,8 @@ function paquete(datos) {
 }
 const ENCENDER = paquete([0x33, 0x01, 0x01]), APAGAR = paquete([0x33, 0x01, 0x00]);
 const VIVO = paquete([0xAA, 0x01]), BRILLO_MAX = paquete([0x33, 0x04, 0x64]);
-const paquetesColor = (r, g, b) => [paquete([0x33, 0x05, 0x02, r, g, b]), paquete([0x33, 0x05, 0x0D, r, g, b]),
+const paqueteColor = (r, g, b) => paquete([0x33, 0x05, 0x0D, r, g, b]);   // el único formato que entienden las ampolletas (medido)
+const paquetesTele = (r, g, b) => [paquete([0x33, 0x05, 0x02, r, g, b]), paquete([0x33, 0x05, 0x0D, r, g, b]),
   paquete([0x33, 0x05, 0x15, 0x01, r, g, b, 0, 0, 0, 0, 0, 0xFF, 0x7F])];
 
 // las luces se conectan DE A UNA (si se conectan varias a la vez el Bluetooth se enreda)
@@ -88,7 +89,7 @@ class Luz {
   async poner(r, g, b) {
     const ahora = performance.now(), clave = r + ',' + g + ',' + b, lista = [];
     if (this.ajena) { if (ahora - this.tActivo > 1000) await this.mandar([VIVO]); return; }
-    if (clave !== this.ultimo) lista.push(VIVO, ...paquetesColor(r, g, b));   // pregunta y después manda el color
+    if (clave !== this.ultimo) lista.push(VIVO, ...(this.i === 6 ? paquetesTele(r, g, b) : [paqueteColor(r, g, b)]));   // pregunta y después manda el color
     else if (ahora - this.tActivo > 800) lista.push(VIVO);
     if (!lista.length) return;
     if (await this.mandar(lista)) this.ultimo = clave;
@@ -178,6 +179,9 @@ def cuadro(modo, t, brillo):
         out.extend(int(max(0, min(255, x))) for x in c)
     return out
 
+def pieza(modo, t, brillo):
+    return [v for c in E.colores_pieza(modo, t, brillo) for v in c]
+
 def rapidez(m):
     return E.rapidez_modo(m)
 
@@ -197,7 +201,7 @@ def alimentar(a):
 def dj():
     return json.dumps(E.estado_dj())
 `);
-  for (const n of ['pintar', 'tocar', 'cuadro', 'rapidez', 'poner_mio', 'alimentar', 'dj']) py[n] = pyodide.globals.get(n);
+  for (const n of ['pintar', 'tocar', 'cuadro', 'pieza', 'rapidez', 'poner_mio', 'alimentar', 'dj']) py[n] = pyodide.globals.get(n);
   PY = pyodide;
   py.poner_mio(JSON.stringify(MIO.colores), MIO.mov);
   $('cargando').hidden = true;
@@ -269,20 +273,20 @@ function avisar() {
     dj: DJ, mic, brillo: BRILLO, velocidad: VEL, quieto: QUIETO, mio: MIO });
 }
 
+// Un solo compás para todos: los colores se calculan en un mismo instante y salen juntos.
+// Si una luz todavía está recibiendo lo anterior, se salta este cuadro en vez de atrasarse.
+let nCompas = 0;
 setInterval(() => {
   if (!PY || !ACT) return;
-  const seg = Math.max(0.1, Math.min(0.3, D.efectos[ACT][6] || 0.1));
-  let cols = null;
-  const ahora = performance.now();
-  for (const l of LUCES) {
-    if (!l.ok || l.ocupada) continue;
-    const espera = l.i === 6 ? Math.max(250, seg * 1000) : seg * 1000;
-    if (ahora - l.tEnvio < espera) continue;
-    if (!cols) { const p = py.cuadro(ACT, tiempo(), BRILLO / 100); cols = p.toJs(); p.destroy(); }
+  const ahora = performance.now(), p = py.pieza(ACT, tiempo(), BRILLO / 100), cols = p.toJs(); p.destroy();
+  nCompas++;
+  for (let j = 0; j < 7; j++) {
+    const l = LUCES[(j + nCompas) % 7];          // parte cada vez por otra
+    if (!l.ok || l.ocupada || (l.i === 6 && ahora - l.tEnvio < 250)) continue;
     l.tEnvio = ahora;
     l.poner(cols[l.i * 3], cols[l.i * 3 + 1], cols[l.i * 3 + 2]);
   }
-}, 20);
+}, 60);
 
 setInterval(() => {
   if (!D) return;

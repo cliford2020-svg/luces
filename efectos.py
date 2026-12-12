@@ -4230,6 +4230,34 @@ def ajuste_recomendado(k):
     return AJUSTE_REC.get(k, (100, 100))
 
 
+# ---------- De la pantalla a la pieza ----------
+# La página dibuja los colores con una curva (^1,3) que los hace más intensos y con más contraste.  A las ampolletas les
+# llegaba el color crudo, más lavado que el dibujo.  Aquí se les da la misma curva, y un poco más en los efectos que se
+# mueven, porque en la pieza la luz de los seis focos se mezcla y se pierde contraste.
+CURVA_GRUPO = {"Para el día a día": 1.0, "Ternura": 1.3, "Noche de a dos": 1.3, "Con estilo": 1.3, "Creado por ti": 1.3}
+
+
+def a_la_pieza(cols, modo):
+    """Los colores de los focos (todos juntos) -> lo que se le manda a cada ampolleta.  El foco más fuerte no baja."""
+    g = 1.3 if modo in FIJOS else CURVA_GRUPO.get(EFECTOS[modo][2], 1.55)
+    tope = max(max(c) for c in cols)
+    if g == 1.0 or tope <= 0:
+        return cols
+    return [tuple(tope * (max(0.0, v) / tope) ** g for v in c) for c in cols]
+
+
+def colores_pieza(modo, t, brillo):
+    """Los 7 colores (6 focos y la tele) calculados en el MISMO instante."""
+    fn, cols = EFECTOS[modo][5], []
+    for k in range(N + 1):
+        try:
+            cols.append(tuple(max(0, min(255, v)) for v in fn(k, t)))
+        except Exception as e:
+            print("  error en el efecto:", e, flush=True)
+            cols.append(NEGRO)
+    return [tuple(int(max(0, min(255, round(v * brillo)))) for v in c) for c in a_la_pieza(cols, modo)]
+
+
 # ---------- Bluetooth ----------
 def paquete(datos):
     p = bytes(datos) + bytes(19 - len(datos))
@@ -4239,7 +4267,13 @@ def paquete(datos):
     return p + bytes([x])
 
 
+def paquete_color(r, g, b):
+    """El único formato que entienden las ampolletas H600D (medido: contestan y cambian solo con 0x0D)."""
+    return paquete([0x33, 0x05, 0x0D, r, g, b])
+
+
 def paquetes_color(r, g, b):
+    """Para la luz de la tele, que nunca contesta: se le mandan los tres formatos conocidos."""
     return [paquete([0x33, 0x05, 0x02, r, g, b]),
             paquete([0x33, 0x05, 0x0D, r, g, b]),
             paquete([0x33, 0x05, 0x15, 0x01, r, g, b, 0, 0, 0, 0, 0, 0xFF, 0x7F])]
@@ -4311,6 +4345,8 @@ class Luz:
         self.t_ajena = 0.0
         self.gracia = 0.0                      # hasta esta hora no se hace caso (recién la prendimos nosotros)
         self.desde, self.modo = NEGRO, None
+        self.ordenes, self.t_orden, self.ultimo_pulso, self.fallas = 0, 0.0, 0.0, 0
+        self.mandados = self.llegaron = 0      # para saber si se están perdiendo colores
 
     async def asegurar(self):
         global CANDADO_CONEXION
@@ -4340,6 +4376,8 @@ class Luz:
             return False
 
     def _aviso(self, _, datos):
+        if len(datos) > 1 and datos[0] == 0x33 and datos[1] == 0x05:
+            self.llegaron += 1                 # la ampolleta confirma cada color que recibe
         if len(datos) < 3 or datos[0] != 0xAA or datos[1] != 0x01:
             return
         self.prendida = datos[2] == 1
@@ -4363,10 +4401,21 @@ class Luz:
             self.cliente = None
             return False
 
+    def libre(self):
+        """¿La conexión ya despachó lo anterior?  Si no, se salta este cuadro: mejor el color de ahora que uno atrasado."""
+        try:
+            return bool(self.cliente._backend._peripheral.canSendWriteWithoutResponse())
+        except Exception:
+            return True
+
     async def poner(self, rgb):
         # primero pregunta y después manda el color: contesta cómo estaba ANTES, así se nota si otro la apagó
-        if rgb != self.ultimo and await self.mandar(VIVO, *paquetes_color(*rgb)):
-            self.ultimo = rgb
+        if rgb == self.ultimo or not self.libre():
+            return
+        color = paquetes_color(*rgb) if self.lugar == TV else [paquete_color(*rgb)]
+        if await self.mandar(VIVO, *color):
+            self.ultimo, self.ultimo_pulso = rgb, time.time()
+            self.mandados += 1
 
 
 LUCES = []
@@ -4382,49 +4431,76 @@ def revisar_apagado():
             f.write("apagar")
 
 
+async def atender(luz, cols, ahora):
+    """Un cuadro de una luz: prenderla si eligieron otro efecto, darle su color, o apagarla."""
+    modo = ESTADO["modo"]
+    if modo != luz.modo:
+        luz.modo, luz.ordenes = modo, 0
+        luz.desde = luz.ultimo if luz.ultimo and not luz.ajena and luz.prendida is not False else NEGRO
+        if modo in EFECTOS:                    # eligieron un efecto: aquí sí se prende
+            luz.ajena, luz.ultimo, luz.gracia = False, None, ahora + 1.5
+            await luz.mandar(ENCENDER, BRILLO_MAX)
+            return
+    if cols and not luz.ajena:
+        rgb = cols[luz.lugar]
+        if modo in FIJOS and ahora - ESTADO["t_modo"] < 1.6:          # los fijos entran fundiéndose con lo que había
+            rgb = entre(luz.desde, rgb, suave((ahora - ESTADO["t_modo"]) / 1.5))
+        await luz.poner(tuple(int(max(0, min(255, x))) for x in rgb))
+    elif modo == "apagar" and luz.ordenes < 4 and ahora - luz.t_orden > 0.4:   # varias veces, por si quedó un color en camino
+        luz.ordenes, luz.t_orden, luz.ultimo = luz.ordenes + 1, ahora, None
+        await luz.mandar(APAGAR)
+
+
+CUADROS = 20      # por segundo.  Medido: a 20 llegan todos a las seis; desde 25 se empiezan a perder, y distinto en cada foco
+
+
+async def director():
+    """Un solo compás para todos: calcula los colores en un mismo instante y los manda juntos."""
+    n, prox, t_tele = 0, time.monotonic(), 0.0
+    while True:
+        prox = max(prox + 1 / CUADROS, time.monotonic())
+        await asyncio.sleep(prox - time.monotonic())
+        n += 1
+        ahora, modo = time.time(), ESTADO["modo"]
+        try:
+            cols = colores_pieza(modo, tiempo_efecto(), ESTADO["brillo"]) if modo in EFECTOS else None
+            for j in range(len(LUCES)):
+                luz = LUCES[(j + n) % len(LUCES)]              # parte cada vez por otra, para que ninguna vaya siempre al final
+                if not (luz.cliente and luz.estaba and luz.cliente.is_connected):
+                    continue
+                if luz.lugar == TV:                            # la tele se desconecta si le mandamos demasiado
+                    if ahora - t_tele < 0.25:
+                        continue
+                    t_tele = ahora
+                await atender(luz, cols, ahora)
+            if n % (CUADROS * 300) == 0 and cols:
+                print("  colores recibidos / mandados:", "  ".join(f"{l.llegaron}/{l.mandados}" for l in LUCES if l.lugar != TV), flush=True)
+                for l in LUCES:
+                    l.llegaron = l.mandados = 0
+        except Exception as e:
+            print("  error en el director:", repr(e), flush=True)
+            await asyncio.sleep(0.3)
+
+
 async def cuidar(luz):
-    ultimo_vivo = t_orden = 0.0
-    ordenes = 0
+    """Mantiene la conexión viva, sin frenar los colores."""
+    ultimo_vivo = 0.0
     while True:
         if not await luz.asegurar():
             await asyncio.sleep(2)
             continue
-        modo, ahora = ESTADO["modo"], time.time()
-        cuadro = 0.3
-        if modo != luz.modo:
-            luz.modo, ordenes = modo, 0
-            luz.desde = luz.ultimo if luz.ultimo and not luz.ajena and luz.prendida is not False else NEGRO
-            if modo in EFECTOS:                # eligieron un efecto: aquí sí se prende
-                luz.ajena, luz.ultimo, luz.gracia = False, None, ahora + 1.5
-                await luz.mandar(ENCENDER, BRILLO_MAX)
-                continue
-        if modo in EFECTOS and not luz.ajena:
-            fn, cuadro = EFECTOS[modo][5], EFECTOS[modo][6]
-            t = tiempo_efecto()
-            try:
-                rgb = escala(fn(luz.lugar, t), ESTADO["brillo"])
-                if modo in FIJOS and ahora - ESTADO["t_modo"] < 1.6:      # los fijos entran fundiéndose con lo que había
-                    rgb, cuadro = entre(luz.desde, rgb, suave((ahora - ESTADO["t_modo"]) / 1.5)), 0.06
-            except Exception as e:
-                print("  error en el efecto:", e, flush=True)
-                rgb = NEGRO
-            await luz.poner(tuple(int(max(0, min(255, x))) for x in rgb))
-        elif modo == "apagar" and ordenes < 4 and ahora - t_orden > 0.4:   # varias veces, por si quedó un color en camino
-            ordenes, t_orden, luz.ultimo = ordenes + 1, ahora, None
-            await luz.mandar(APAGAR)
-        if not luz.cliente:
-            continue
-        if ahora - getattr(luz, "ultimo_pulso", 0) > 0.7:
+        ahora = time.time()
+        if ahora - luz.ultimo_pulso > 0.7:
             # "sigo aquí" y de paso pregunta si está prendida.  No cambia nada en la ampolleta
-            await luz.mandar(VIVO)
             luz.ultimo_pulso = ahora
+            await luz.mandar(VIVO)
         if luz.cliente and ahora - ultimo_vivo > 6:
             # pregunta con respuesta: si no contesta, la conexión quedó pegada
             try:
                 await asyncio.wait_for(luz.cliente.write_gatt_char(CHAR, VIVO, response=True), 3)
                 luz.fallas = 0
             except Exception as e:
-                luz.fallas = getattr(luz, "fallas", 0) + 1
+                luz.fallas += 1
                 if luz.fallas >= 2:
                     print(f"  {luz.nombre}: no responde ({type(e).__name__}), la reconecto", flush=True)
                     try:
@@ -4434,8 +4510,7 @@ async def cuidar(luz):
                     luz.cliente = None
                     luz.fallas = 0
             ultimo_vivo = time.time()
-        # la tele se desconecta si le mandamos demasiado: a ella le vamos más lento
-        await asyncio.sleep(max(0.25, min(cuadro, 0.3)) if luz.lugar == TV else min(cuadro, 0.3))
+        await asyncio.sleep(0.2)
 
 
 async def vigilar_modo():
@@ -4605,7 +4680,7 @@ async def reporte_mic():
 async def main():
     luces = [Luz(n, d, i) for i, (n, d) in enumerate(CIRCULO)] + [Luz(TELE[0], TELE[1], TV)]
     LUCES[:] = luces
-    await asyncio.gather(canal(), vigilar_modo(), cuidar_mic(), reporte_mic(), *(cuidar(l) for l in luces))
+    await asyncio.gather(canal(), director(), vigilar_modo(), cuidar_mic(), reporte_mic(), *(cuidar(l) for l in luces))
 
 
 if __name__ == "__main__":
