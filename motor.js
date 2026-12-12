@@ -230,6 +230,7 @@ function tiempo() {
 function rebase() { tBase = tiempo(); tRef = performance.now(); }
 function encender(k) {
   ACT = k; tBase = 0; tRef = performance.now();
+  QUIETO = false; guardar('quieto', false);      // un efecto nuevo siempre parte moviéndose
   [VEL, BRILLO] = POR[k] || D.efectos[k].slice(7, 9);
   if (D.efectos[k][5]) { despertarAudio(); encenderMic(); }
 }

@@ -1,6 +1,6 @@
 "use strict";
 // La página. No sabe cómo se manejan las luces: eso lo hace motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION = '7';
+const VERSION = '8';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -17,10 +17,45 @@ let FAV = guardado('fav', []), TAB = guardado('pestana', 'Playa'), ABIERTOS = ne
 function tarjeta(k) {
   const e = D.efectos[k], fav = FAV.includes(k);
   const aj = e[5] ? 'Sigue la música' : e[9] ? `Fijo, intensidad ${e[8]}%` : `Vel ${e[7]}% · Int ${e[8]}%`;
-  return `<div class="card${k === S.actual ? ' act' : ''}" data-k="${k}" style="--g:${e[4]}"><button class="ir"><span class="sw"></span>` +
+  return `<div class="card${k === S.actual ? ' act' : ''}" data-k="${k}" style="--g:${e[4]}"><button class="ir">${e[10] ? RIEL : '<span class="sw"></span>'}` +
     `<span class="nm">${esc(e[0])}</span><span class="ds">${esc(e[3])}</span><span class="aj">${aj}</span></button>` +
     `<button class="fav" aria-pressed="${fav}" aria-label="${fav ? 'Quitar de' : 'Guardar en'} favoritos: ${esc(e[0])}">${ESTRELLA}</button></div>`;
 }
+// ---------- vista previa: el riel de la pieza con sus 6 focos, haciendo la coreografía ----------
+const RIEL = '<span class="riel"><i></i><i></i><i></i><i></i><i></i><i></i></span>';
+const COMP = {};
+function compilar(txt) {            // igual que _compilar en efectos.py
+  if (COMP[txt]) return COMP[txt];
+  const pasos = []; let ini = 0;
+  for (const parte of txt.split('|')) for (let rep = 0; rep < 2; rep++) parte.trim().split(/\s+/).forEach((p, n) => {
+    const [quien, d] = p.split(':'), dur = +(d || 1);
+    pasos.push([ini, dur, quien === '*' ? ['123456'] : quien === '_' ? [] : quien.split('/'), n + rep]); ini += dur;
+  });
+  return COMP[txt] = { pasos, total: ini };
+}
+function colores([txt, seg, piso, pal], t) {
+  if (!seg) return [...txt].map(c => [pal[+c], 1]);
+  const { pasos, total } = compilar(txt), b0 = t / seg, ciclo = Math.floor(b0 / total), b = b0 - ciclo * total;
+  let j = pasos.length - 1; while (pasos[j][0] > b) j--;
+  return [0, 1, 2, 3, 4, 5].map(i => {
+    const k = String((ciclo % 2 ? 5 - i : i) + 1), g = pasos[j][2].findIndex(x => x.includes(k));
+    return g >= 0 ? [pal[(pasos[j][3] + g + ciclo) % 4], 1] : [pal[(ciclo + 3) % 4], piso];
+  });
+}
+const PARADO = matchMedia('(prefers-reduced-motion:reduce)').matches;
+function moverRieles() {
+  const t = PARADO ? 0 : performance.now() / 1000;
+  document.querySelectorAll('.riel').forEach(r => {
+    const y = r.getBoundingClientRect(); if (y.bottom < 0 || y.top > innerHeight) return;
+    const e = D.efectos[r.closest('.card').dataset.k];
+    colores(e[10], t * e[7] / 100).forEach(([c, v], i) => {
+      const col = v ? `rgba(${c},${v < 1 ? v + .12 : 1})` : '';
+      const f = r.children[i]; if (f.dataset.c !== col) { f.dataset.c = col; f.style.setProperty('--f', col || 'rgba(255,255,255,.09)'); }
+    });
+  });
+}
+setInterval(() => { if (D && !document.hidden) moverRieles(); }, 60);
+
 function variados(ks) {            // muestra primero uno de cada movimiento, no diez iguales
   const por = {};
   ks.forEach(k => { const m = D.efectos[k][0].split(' · ')[1] || ''; (por[m] = por[m] || []).push(k); });
