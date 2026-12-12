@@ -2756,6 +2756,59 @@ FIJOS = {k for k in _cor if COREO_DE[k][1] == 0} | {k for k, v in EFECTOS.items(
 
 
 # ======================================================================
+#  LUCES FIJAS DEL DORMITORIO: no se mueven.  6 números = qué color lleva cada foco (1 a 6)
+# ======================================================================
+_MOMENTOS = [   # clave, nombre, descripción, intensidad, reparto, colores
+    ("leer", "Leer en la cama", "Luz cálida cerca, suave al fondo", 70, "011110", [(255, 168, 88), (150, 72, 24)]),
+    ("peli", "Ver una película", "Azul profundo al fondo, sin reflejo", 35, "011110", [(38, 10, 70), (16, 26, 150)]),
+    ("dormir", "Antes de dormir", "Ámbar bajito, para bajar el ritmo", 22, "010010", [(255, 78, 8), (190, 34, 10)]),
+    ("noche", "Levantarse de noche", "Un solo foco, apenas prendido", 10, "011111", [(255, 80, 10), (0, 0, 0)]),
+    ("despertar", "Despertar", "Durazno claro, como sol de mañana", 65, "012210", [(255, 150, 70), (255, 178, 105), (255, 120, 80)]),
+    ("estudiar", "Estudiar", "Blanco parejo, para concentrarse", 100, "000000", [(255, 226, 190)]),
+    ("arreglarse", "Arreglarse", "Blanco cálido que muestra bien la cara", 100, "000000", [(255, 196, 140)]),
+    ("ordenar", "Ordenar la pieza", "Blanco claro a toda luz", 100, "000000", [(255, 244, 228)]),
+    ("musica", "Escuchar música", "Ciruela y ámbar, sin moverse", 55, "010101", [(140, 24, 130), (255, 92, 18)]),
+    ("celu", "Estar en el celu", "Rosa tenue que no cansa la vista", 28, "001100", [(230, 70, 60), (180, 40, 90)]),
+    ("conversar", "Conversar", "Cobre y rosa, como una mesa con velas", 55, "012210", [(255, 96, 20), (255, 120, 48), (230, 52, 58)]),
+    ("alguien", "Con alguien", "Rojo profundo con un poco de rosa", 38, "010010", [(200, 6, 24), (235, 30, 90)]),
+    ("siesta", "Siesta", "Lila y durazno muy bajitos", 18, "001100", [(255, 110, 60), (140, 80, 200)]),
+    ("calma", "Respirar", "Petróleo e índigo", 35, "011110", [(0, 92, 110), (30, 30, 170)]),
+    ("frio", "Noche fría", "Brasas: ámbar, cobre y rojo", 60, "012210", [(255, 66, 4), (255, 104, 16), (210, 18, 8)]),
+    ("calor", "Noche de calor", "Agua y azul, para refrescar", 45, "010101", [(0, 190, 190), (0, 90, 220)]),
+]
+_TONOS = [
+    ("vino", "Vino y ámbar", "Rojo oscuro con luz de vela", 60, "010010", [(150, 4, 36), (255, 110, 22)]),
+    ("lavanda", "Lavanda y durazno", "Frío de un lado, cálido del otro", 60, "000111", [(130, 90, 230), (255, 122, 66)]),
+    ("cobre", "Azul noche y cobre", "El cobre cruza en diagonal", 60, "100100", [(14, 34, 170), (255, 88, 20)]),
+    ("bosque", "Bosque y miel", "Verde hondo con puntas doradas", 60, "011110", [(255, 134, 20), (0, 105, 48)]),
+    ("ciruela", "Rosa viejo y ciruela", "Tres tonos del mismo ramo", 60, "012210", [(226, 72, 96), (160, 30, 110), (92, 14, 120)]),
+    ("arena", "Petróleo y arena", "Mar de noche y arena tibia", 60, "110011", [(255, 150, 72), (0, 96, 122)]),
+    ("terracota", "Terracota y rosa", "Tierra cocida y flor", 60, "010101", [(226, 62, 20), (236, 66, 110)]),
+    ("indigo", "Índigo y lila", "De oscuro a claro por el riel", 60, "012210", [(36, 14, 160), (86, 40, 210), (160, 100, 240)]),
+    ("salvia", "Salvia y crema", "Verde apagado con blanco tibio", 65, "010010", [(96, 168, 96), (255, 190, 124)]),
+    ("cereza", "Cereza y azul", "Contraste fuerte, quieto", 55, "000111", [(214, 6, 44), (18, 40, 190)]),
+    ("menta", "Uva y menta", "Morado con un respiro verde", 55, "001100", [(98, 16, 170), (40, 200, 140)]),
+    ("coral", "Coral y océano", "Arrecife de tarde", 60, "012210", [(0, 70, 170), (0, 150, 170), (255, 84, 56)]),
+    ("miel", "Miel y frambuesa", "Dulce y cálido", 60, "101101", [(224, 18, 80), (255, 142, 26)]),
+    ("atardecer", "Atardecer", "Naranjo, rosado y morado, en orden", 65, "012210", [(255, 92, 12), (240, 44, 84), (120, 24, 170)]),
+    ("aurora", "Aurora", "Verde, agua y violeta", 50, "012210", [(10, 170, 90), (0, 130, 160), (92, 30, 190)]),
+    ("humo", "Rosa y humo", "Rosa pálido con gris azulado", 50, "010101", [(240, 112, 120), (96, 110, 160)]),
+    ("oceano", "Mar adentro", "Azules de distinta profundidad", 50, "012210", [(0, 120, 190), (0, 64, 190), (16, 22, 130)]),
+    ("burdeo", "Burdeo y lila", "Oscuro, con una luz suave al medio", 50, "010010", [(128, 4, 40), (168, 96, 230)]),
+]
+SUB_FIJAS = {"Para cada momento": "Elige lo que vas a hacer", "Tonos de la pieza": "Combinaciones que se quedan quietas"}
+_fijas = {}
+for _grupo, _lista in (("Para cada momento", _MOMENTOS), ("Tonos de la pieza", _TONOS)):
+    for _clave, _nom, _desc, _bri, _txt, _pal in _lista:
+        _clave = "fj_" + _clave
+        _fijas[_clave] = (_nom, "", _grupo, _desc, _pal, hacer_fijo(_txt, _pal), 0.3, False)
+        COREO_DE[_clave] = [_txt, 0, 0, [list(c) for c in _pal]]
+        AJUSTE_REC[_clave] = (100, _bri)
+        FIJOS.add(_clave)
+EFECTOS.update(_fijas)
+
+
+# ======================================================================
 #  DJ PARA LA PIEZA: dos capas.  Abajo, una base de colores fuertes que se queda puesta.
 #  Arriba, golpes de otro color que saltan por el riel en cada beat y dejan estela.
 #  Lleva su propio reloj de beats: si la música se oye bajito, sigue moviéndose igual.
@@ -3216,7 +3269,7 @@ VIVO = paquete([0xAA, 0x01])
 # brillo propio de la ampolleta al máximo: si alguien la bajó desde Casa/Siri, los colores se ven apagados
 BRILLO_MAX = paquete([0x33, 0x04, 0x64])
 
-ESTADO = {"modo": None, "t_base": 0.0, "t_ref": time.time(), "vel": 1.0, "brillo": 1.0}
+ESTADO = {"modo": None, "t_modo": 0.0, "t_base": 0.0, "t_ref": time.time(), "vel": 1.0, "brillo": 1.0}
 ARCHIVO_AJUSTES = os.path.join(AQUI, "ajustes.json")
 
 
@@ -3262,12 +3315,21 @@ def leer_ajustes():
 CANDADO_CONEXION = None
 
 
+APAGAR = paquete([0x33, 0x01, 0x00])
+CHAR_AVISOS = CHAR.replace("2b11", "2b10")     # por aquí la ampolleta contesta si está prendida o apagada
+
+
 class Luz:
     def __init__(self, nombre, direccion, lugar):
         self.nombre, self.direccion, self.lugar = nombre, direccion, lugar
         self.cliente = None
-        self.ultimo = None
+        self.ultimo = None                     # último color mandado
         self.estaba = False
+        self.prendida = None                   # lo que contestó la ampolleta
+        self.ajena = False                     # True = la apagaron desde el HomePod, la app Casa o el interruptor
+        self.t_ajena = 0.0
+        self.gracia = 0.0                      # hasta esta hora no se hace caso (recién la prendimos nosotros)
+        self.desde, self.modo = NEGRO, None
 
     async def asegurar(self):
         global CANDADO_CONEXION
@@ -3284,57 +3346,99 @@ class Luz:
                 self.cliente = BleakClient(self.direccion, timeout=15, services=[SERVICIO])
                 await asyncio.wait_for(self.cliente.connect(), 25)
             self.estaba = True
-            await self.cliente.write_gatt_char(CHAR, ENCENDER, response=False)
-            await self.cliente.write_gatt_char(CHAR, BRILLO_MAX, response=False)
+            try:
+                await asyncio.wait_for(self.cliente.start_notify(CHAR_AVISOS, self._aviso), 5)
+            except Exception:
+                pass
             print(f"  {self.nombre} conectada", flush=True)
-            self.ultimo = None
+            self.ultimo = None                 # OJO: conectarse no prende nada; solo prende un efecto
             return True
         except Exception as e:
             print(f"  {self.nombre}: no conecta ({type(e).__name__}), reintento luego", flush=True)
             self.cliente = None
             return False
 
-    async def poner(self, rgb):
-        if rgb == self.ultimo:
+    def _aviso(self, _, datos):
+        if len(datos) < 3 or datos[0] != 0xAA or datos[1] != 0x01:
             return
+        self.prendida = datos[2] == 1
+        if ESTADO["modo"] not in EFECTOS or self.modo != ESTADO["modo"] or time.time() < self.gracia:
+            return
+        if not self.prendida and not self.ajena:
+            self.ajena, self.t_ajena = True, time.time()
+            print(f"  {self.nombre}: la apagaron desde afuera, la dejo apagada", flush=True)
+            revisar_apagado()
+        elif self.prendida and self.ajena and time.time() - self.t_ajena > 3:
+            self.ajena, self.ultimo = False, None       # la volvieron a prender: se suma al efecto
+            print(f"  {self.nombre}: la volvieron a prender", flush=True)
+
+    async def mandar(self, *paquetes):
         try:
-            for p in paquetes_color(*rgb):
+            for p in paquetes:
                 await self.cliente.write_gatt_char(CHAR, p, response=False)
-            self.ultimo = rgb
+            return True
         except Exception as e:
             print(f"  {self.nombre}: se cortó ({type(e).__name__}: {e})", flush=True)
             self.cliente = None
+            return False
+
+    async def poner(self, rgb):
+        # primero pregunta y después manda el color: contesta cómo estaba ANTES, así se nota si otro la apagó
+        if rgb != self.ultimo and await self.mandar(VIVO, *paquetes_color(*rgb)):
+            self.ultimo = rgb
+
+
+LUCES = []
+
+
+def revisar_apagado():
+    """Dos o más focos apagados casi juntos = dijeron "apaga las luces": se apaga todo y se suelta el efecto."""
+    ahora, focos = time.time(), [l for l in LUCES if l.lugar != TV]
+    juntas = [l for l in focos if l.ajena and ahora - l.t_ajena < 4]
+    if len(juntas) >= 2 or all(l.ajena for l in focos):
+        print("  Apagaron las luces desde afuera: suelto el efecto", flush=True)
+        with open(ARCHIVO_MODO, "w") as f:
+            f.write("apagar")
 
 
 async def cuidar(luz):
-    ultimo_vivo = 0
+    ultimo_vivo = t_orden = 0.0
+    ordenes = 0
     while True:
         if not await luz.asegurar():
             await asyncio.sleep(2)
             continue
-        modo = ESTADO["modo"]
+        modo, ahora = ESTADO["modo"], time.time()
         cuadro = 0.3
-        if modo in EFECTOS:
+        if modo != luz.modo:
+            luz.modo, ordenes = modo, 0
+            luz.desde = luz.ultimo if luz.ultimo and not luz.ajena and luz.prendida is not False else NEGRO
+            if modo in EFECTOS:                # eligieron un efecto: aquí sí se prende
+                luz.ajena, luz.ultimo, luz.gracia = False, None, ahora + 1.5
+                await luz.mandar(ENCENDER, BRILLO_MAX)
+                continue
+        if modo in EFECTOS and not luz.ajena:
             fn, cuadro = EFECTOS[modo][5], EFECTOS[modo][6]
+            t = tiempo_efecto()
             try:
-                rgb = escala(fn(luz.lugar, tiempo_efecto()), ESTADO["brillo"])
+                rgb = escala(fn(luz.lugar, t), ESTADO["brillo"])
+                if modo in FIJOS and ahora - ESTADO["t_modo"] < 1.6:      # los fijos entran fundiéndose con lo que había
+                    rgb, cuadro = entre(luz.desde, rgb, suave((ahora - ESTADO["t_modo"]) / 1.5)), 0.06
             except Exception as e:
                 print("  error en el efecto:", e, flush=True)
                 rgb = NEGRO
             await luz.poner(tuple(int(max(0, min(255, x))) for x in rgb))
-        if time.time() - getattr(luz, "ultimo_pulso", 0) > 2:
-            # pulso de "sigo aquí" que las Govee esperan (la tele se corta sin esto)
-            try:
-                await luz.cliente.write_gatt_char(CHAR, VIVO, response=False)
-            except Exception:
-                pass
-            luz.ultimo_pulso = time.time()
-        if time.time() - ultimo_vivo > 6:
-            try:
-                await luz.cliente.write_gatt_char(CHAR, BRILLO_MAX, response=False)
-            except Exception:
-                pass
-            # pregunta si sigue ahí (con respuesta): si no contesta, la conexión quedó pegada
+        elif modo == "apagar" and ordenes < 4 and ahora - t_orden > 0.4:   # varias veces, por si quedó un color en camino
+            ordenes, t_orden, luz.ultimo = ordenes + 1, ahora, None
+            await luz.mandar(APAGAR)
+        if not luz.cliente:
+            continue
+        if ahora - getattr(luz, "ultimo_pulso", 0) > 0.7:
+            # "sigo aquí" y de paso pregunta si está prendida.  No cambia nada en la ampolleta
+            await luz.mandar(VIVO)
+            luz.ultimo_pulso = ahora
+        if luz.cliente and ahora - ultimo_vivo > 6:
+            # pregunta con respuesta: si no contesta, la conexión quedó pegada
             try:
                 await asyncio.wait_for(luz.cliente.write_gatt_char(CHAR, VIVO, response=True), 3)
                 luz.fallas = 0
@@ -3362,14 +3466,16 @@ async def vigilar_modo():
             m = open(ARCHIVO_MODO).read().strip()
         except OSError:
             m = "parar"
+        if m == "apagar" and type(ultimo) is object:
+            ultimo = m                         # recién partiendo no se toca nada
         if m != ultimo:
             ultimo = m
             if m in EFECTOS:
-                ESTADO["modo"], ESTADO["t_base"], ESTADO["t_ref"] = m, 0.0, time.time()
+                ESTADO.update(modo=m, t_base=0.0, t_ref=time.time(), t_modo=time.time())
                 print(f"{EFECTOS[m][1]} {EFECTOS[m][0]}", flush=True)
             else:
-                ESTADO["modo"] = None
-                print("⏹ parado", flush=True)
+                ESTADO["modo"] = m if m == "apagar" else None      # "parar" solo suelta las luces; "apagar" las apaga
+                print("Apagadas" if m == "apagar" else "Luces sueltas", flush=True)
         await asyncio.sleep(0.15)
 
 
@@ -3479,6 +3585,7 @@ async def reporte_mic():
 
 async def main():
     luces = [Luz(n, d, i) for i, (n, d) in enumerate(CIRCULO)] + [Luz(TELE[0], TELE[1], TV)]
+    LUCES[:] = luces
     await asyncio.gather(vigilar_modo(), cuidar_mic(), reporte_mic(), *(cuidar(l) for l in luces))
 
 

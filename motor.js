@@ -2,7 +2,7 @@
 // Motor para el celu / Chrome: habla directo con las luces por Bluetooth, sin el Mac.
 // ======================= Bluetooth (Govee) =======================
 const SERVICIO = '00010203-0405-0607-0809-0a0b0c0d1910';
-const CARACT = '00010203-0405-0607-0809-0a0b0c0d2b11';
+const CARACT = '00010203-0405-0607-0809-0a0b0c0d2b11', AVISOS = '00010203-0405-0607-0809-0a0b0c0d2b10';
 // final del nombre Bluetooth -> lugar en el riel (0..5 = Luz 1..6, 6 = tele)
 const NOMBRES = { 'D3BA': 0, '1972': 1, '333E': 2, 'A886': 3, '407E': 4, '72CA': 5, '2642': 6 };
 const NOMBRE_COMPLETO = ['GVH600DD3BA', 'GVH600D1972', 'GVH600D333E', 'GVH600DA886', 'GVH600D407E', 'GVH600D72CA', 'Govee_H605A_2642'];
@@ -21,7 +21,7 @@ const conTiempo = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(
 const nombreLuz = i => i === 6 ? 'Tele' : 'Luz ' + (i + 1);
 
 class Luz {
-  constructor(i) { this.i = i; this.dev = null; this.ch = null; this.ultimo = null; this.ocupada = false; this.tActivo = 0; this.tBrillo = 0; this.tEnvio = 0; this.espera = 2000; }
+  constructor(i) { this.i = i; this.dev = null; this.ch = null; this.ultimo = null; this.ocupada = false; this.tActivo = 0; this.ajena = false; this.tAjena = 0; this.gracia = 0; this.tEnvio = 0; this.espera = 2000; }
   get ok() { return !!this.ch }
   async conectar(dev) {
     if (this.dev !== dev) {
@@ -45,7 +45,12 @@ class Luz {
         const s = await conTiempo(srv.getPrimaryService(SERVICIO), 8000);
         this.ch = await conTiempo(s.getCharacteristic(CARACT), 8000);
         this.ultimo = null; this.espera = 2000;
-        await this.mandar([ENCENDER, BRILLO_MAX]); this.tBrillo = performance.now();
+        try {                                  // por aquí la ampolleta contesta si está prendida o apagada
+          const a = await conTiempo(s.getCharacteristic(AVISOS), 4000);
+          if (this.oye !== a) { this.oye = a; a.addEventListener('characteristicvaluechanged', ev => this.aviso(ev.target.value)); }
+          await conTiempo(a.startNotifications(), 4000);
+        } catch (e) { }
+        if (ACT && !this.ajena) await this.prender();     // conectarse no prende nada, solo un efecto
       } catch (e) {
         this.ch = null;
         mostrarError(`${nombreLuz(this.i)}: no conecta (${e.message}), reintento solo`);
@@ -69,16 +74,24 @@ class Luz {
       this.perdida(); return false;
     }
   }
+  async prender() { this.ajena = false; this.ultimo = null; this.gracia = performance.now() + 1500; await this.mandar([ENCENDER, BRILLO_MAX]); }
+  aviso(v) {
+    if (v.byteLength < 3 || v.getUint8(0) !== 0xAA || v.getUint8(1) !== 1) return;
+    const prendida = v.getUint8(2) === 1, ahora = performance.now();
+    if (!ACT || ahora < this.gracia) return;
+    if (!prendida && !this.ajena) {            // la apagaron desde el HomePod, Casa o el interruptor: se respeta
+      this.ajena = true; this.tAjena = ahora;
+      const focos = LUCES.filter(l => l.ok && l.i < 6);
+      if (focos.filter(l => l.ajena && ahora - l.tAjena < 4000).length >= 2 || focos.every(l => l.ajena)) { apagarTodo(); avisar(); }
+    } else if (prendida && this.ajena && ahora - this.tAjena > 3000) { this.ajena = false; this.ultimo = null; }
+  }
   async poner(r, g, b) {
     const ahora = performance.now(), clave = r + ',' + g + ',' + b, lista = [];
-    if (clave !== this.ultimo) lista.push(...paquetesColor(r, g, b));
-    else if (ahora - this.tActivo > 2000) lista.push(VIVO);          // "sigo aquí" solo si estaba quieta
-    if (ahora - this.tBrillo > 30000 && clave === this.ultimo) { lista.push(BRILLO_MAX); }
+    if (this.ajena) { if (ahora - this.tActivo > 1000) await this.mandar([VIVO]); return; }
+    if (clave !== this.ultimo) lista.push(VIVO, ...paquetesColor(r, g, b));   // pregunta y después manda el color
+    else if (ahora - this.tActivo > 800) lista.push(VIVO);
     if (!lista.length) return;
-    if (await this.mandar(lista)) {
-      this.ultimo = clave;
-      if (lista.includes(BRILLO_MAX)) this.tBrillo = ahora;
-    }
+    if (await this.mandar(lista)) this.ultimo = clave;
   }
 }
 const LUCES = [0, 1, 2, 3, 4, 5, 6].map(i => new Luz(i));
@@ -233,10 +246,14 @@ function encender(k) {
   QUIETO = false; guardar('quieto', false);      // un efecto nuevo siempre parte moviéndose
   [VEL, BRILLO] = POR[k] || D.efectos[k].slice(7, 9);
   if (D.efectos[k][5]) { despertarAudio(); encenderMic(); }
+  for (const l of LUCES) if (l.ok) l.prender();
 }
 async function apagarTodo() {
   ACT = null; AUTO = null;
-  for (const l of LUCES) if (l.ok) { l.ultimo = null; await l.mandar([APAGAR]); }
+  for (let n = 0; n < 4 && !ACT; n++) {          // varias veces, por si quedó un color en camino
+    for (const l of LUCES) if (l.ok) { l.ultimo = null; await l.mandar([APAGAR]); }
+    await new Promise(r => setTimeout(r, 400));
+  }
 }
 function avisar() {
   let mic = null;
@@ -288,7 +305,7 @@ const Motor = {
     if (!PY || !ACT) return null;
     const p = py.cuadro(ACT, tiempo(), BRILLO / 100), v = p.toJs(); p.destroy(); return v;
   },
-  parar() { ACT = null; AUTO = null; avisar(); },
+  parar() { apagarTodo(); avisar(); },
   ajustar(que, v) {
     if (que === 'velocidad') { rebase(); VEL = v; } else BRILLO = v;
     if (ACT) { POR[ACT] = [VEL, BRILLO]; guardar('porEfecto', POR); }

@@ -2,52 +2,42 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Luces">
-<meta name="theme-color" content="#000000">
-<title>Mis luces</title>
+<meta name="apple-mobile-web-app-title" content="Dormitorio">
+<meta name="theme-color" content="#2b2927">
+<title>Dormitorio Dany</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
-<link rel="stylesheet" href="estilo.css?v=13">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="estilo.css?v=14">
 </head><body>
 <header id="sala">
-  <canvas id="escenario" aria-hidden="true"></canvas>
-  <div id="conexion" hidden><div id="focos"></div><button id="bConectar">Conectar</button></div>
-  <div class="titular">
-    <h1 id="ahora" aria-live="polite">Elige un efecto</h1>
-    <p id="detalle"></p>
-    <div id="modos"></div>
-    <button id="bReset" hidden>Volver a la velocidad e intensidad sugeridas</button>
-  </div>
+  <div class="arriba"><h1>Dormitorio Dany</h1><div><button id="bAuto">Al azar</button><button id="bTemp">Timer</button></div></div>
+  <div id="pared"><canvas id="foto" width="150" height="84" aria-hidden="true"></canvas></div>
+  <h2 id="ahora" aria-live="polite">Luces apagadas</h2>
+  <p id="detalle"></p>
+  <div id="modos"></div>
 </header>
 <main>
   <div id="aviso" role="alert" hidden></div>
-  <p id="cargando" hidden>Preparando los efectos. La primera vez demora un poquito.</p>
-  <nav id="pestanas" aria-label="Tipos de efectos"></nav>
-  <label id="buscador"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-    <input id="buscar" type="search" placeholder="Busca: láser, Bora Bora, rojo" autocomplete="off" enterkeyhint="search" aria-label="Buscar un efecto"></label>
+  <div id="conexion" hidden><div id="focos"></div><button id="bConectar">Conectar</button></div>
+  <p id="cargando" hidden>Preparando las luces. La primera vez demora un poquito.</p>
+  <nav id="pestanas" aria-label="Tipos de luz"></nav>
   <div id="lista"></div>
   <div id="oreja" hidden><h3>Escuchar con</h3><div class="dos"><button data-o="mac">Mac</button><button data-o="iphone">iPhone</button></div><p id="orejaTxt" aria-live="polite"></p></div>
   <section id="crear" hidden>
-    <h2>Crea tu efecto</h2><p class="sub">Elige hasta 6 colores, en orden, y cómo se mueven</p>
+    <h2>Crea la tuya</h2><p class="sub">Elige hasta 6 colores, en orden, y si se quedan fijos o se mueven</p>
     <h3>Colores</h3><div id="paleta"></div>
     <h3>Los tuyos <span id="nsel"></span></h3><div id="elegidos"></div>
     <h3>Movimiento</h3><div id="movs"></div>
-    <button id="prenderMio">Prender mi efecto</button>
+    <button id="prenderMio">Prender</button>
   </section>
+  <label id="buscador"><span>Buscar en todas</span>
+    <input id="buscar" type="search" placeholder="leer, ámbar, Bora Bora" autocomplete="off" enterkeyhint="search"></label>
 </main>
 <footer id="dock">
-  <div id="tira" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
-  <div class="faders">
-    <div class="sl"><label for="brillo">Intensidad</label><output id="vb"></output><input type="range" id="brillo" min="3" max="100"></div>
-    <div class="sl" id="filaVel"><label for="velocidad">Velocidad</label><output id="vv"></output><input type="range" id="velocidad" min="20" max="300" step="5"></div>
-  </div>
-  <div class="btns">
-    <button id="bAuto"><svg viewBox="0 0 24 24"><path d="M3 7h3.500c5 0 6 10 11 10H21M3 17h3.500c1.800 0 3-1.200 4-2.800M13.500 9.800c1-1.600 2.200-2.800 4-2.800H21M18.500 4.500 21 7l-2.500 2.500M18.500 14.500 21 17l-2.500 2.500"/></svg>Al azar</button>
-    <button id="bQuieto"><svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>Quieto</button>
-    <button id="bTemp"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.500 2M9.500 2.500h5"/></svg>Timer</button>
-    <button id="stop"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.800 6.800a7.500 7.500 0 1 0 10.400 0"/></svg>Apagar</button>
-  </div>
+  <div class="sl" id="filaVel" hidden><label for="velocidad">Velocidad</label><input type="range" id="velocidad" min="20" max="300" step="5"><output id="vv"></output><button id="bQuieto">Detener</button></div>
+  <div class="sl"><label for="brillo">Intensidad</label><input type="range" id="brillo" min="3" max="100"><output id="vb"></output><button id="stop">Apagar</button></div>
+  <button id="bReset" hidden>Volver a lo sugerido</button>
 </footer>
 <div id="hoja" hidden><div class="caja" role="dialog" aria-modal="true" aria-labelledby="hT"><h2 id="hT"></h2><p class="sub" id="hP"></p><div id="hO"></div><button id="hC">Cerrar</button></div></div>
-<script src="ui.js?v=13"></script><script src="motor.js?v=13"></script><script>arrancar()</script>
+<script src="ui.js?v=14"></script><script src="motor.js?v=14"></script><script>arrancar()</script>
 </body></html>
