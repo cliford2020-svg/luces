@@ -2712,80 +2712,258 @@ FIJOS = {k for k in _cor if COREO_DE[k][1] == 0} | {k for k, v in EFECTOS.items(
 
 
 # ======================================================================
-#  DJ PARA LA PIEZA: escuchan la música, pero para estar tranquilo.
-#  Los colores son fuertes y se quedan puestos; cambian justo en un beat, cada ciertos compases.
-#  Nunca se apaga un foco ni hay flashes: la música solo mueve un poco el brillo.
+#  DJ PARA LA PIEZA: dos capas.  Abajo, una base de colores fuertes que se queda puesta.
+#  Arriba, golpes de otro color que saltan por el riel en cada beat y dejan estela.
+#  Lleva su propio reloj de beats: si la música se oye bajito, sigue moviéndose igual.
 # ======================================================================
-class _DJPieza:
-    """figuras: qué color lleva cada foco (1 a 6).  beats: cada cuántos golpes cambia.  mueve: quién sigue la música."""
+_PALS_PZ = [(_VI, _N, _TQ, _RS), (_AZ, _RS, _AM, _CE), (_R, _VI, _N, _MG), (_TQ, _MG, _AZ, _N), (_MG, _AZ, _N, _CE), (_AZ, _N, _CE, _RS)]
 
-    def __init__(self, pal, figuras, beats, mueve, giro=1):
-        self.pal, self.figuras, self.beats, self.mueve, self.giro = pal, figuras, beats, mueve, giro
-        self.n, self.t0, self.t, self.reloj = 0, -9.0, None, 0.0
-        self.nivel = self.bajo = 0.0
 
-    def _actualizar(self, t):
-        o, ahora = OIDO, time.time()
-        if self.t is None or t < self.t - 1:         # recién elegido: parte de nuevo
-            self.n, self.t0, self.t = 0, t - 1.0, t
-        dt = min(0.3, ahora - self.reloj)
-        if dt < 0.02:
+class _Show:
+    def __init__(self, rutina, pals=None, piso=0.34, cada=32):
+        self.rutina, self.pals, self.piso, self.cada = rutina, pals, piso, cada
+        self.t, self.reloj = None, 0.0
+        self._partir()
+
+    def _partir(self):
+        self.b, self.tic, self.P, self.vuelta = 0.0, -1, 0.72, 0
+        self.cola = []                                 # cosas por pasar: (beat, función)
+        self.base = [[self.c(k % 2), self.c(k % 2), -9.0, 1.0] for k in range(N)]   # parte prendido en dos colores
+        self.golpes = [[NEGRO, -99.0, 0.0, 1.0] for _ in range(N)]
+        self.energia, self.drop = 0.3, 0.0
+
+    # --- lo que usan las rutinas ---
+    def c(self, j):
+        if self.pals is None:                          # colores de la canción: el suyo, el contrario y dos amigos
+            h = VIBRA["tono"] + self.vuelta * 0.09
+            return hsv(h + (0.0, 0.45, 0.14, 0.62)[j % 4])
+        p = self.pals[self.vuelta % len(self.pals)]
+        return p[j % len(p)]
+
+    def pintar(self, focos, col, en=0.0, dura=0.3):    # cambia la base (focos "1".."6") y la deja así
+        def f():
+            for x in focos:
+                k = int(x) - 1
+                self.base[k] = [self._base(k), col, self.b, dura]
+        self._luego(en, f)
+
+    def golpe(self, focos, col, fuerza=1.0, cola=1.1, en=0.0):   # prende de una y se va yendo
+        def f():
+            for x in focos:
+                self.golpes[int(x) - 1] = [col, self.b, fuerza, cola]
+        self._luego(en, f)
+
+    def _luego(self, en, f):
+        if en <= 0:
+            f()
+        else:
+            self.cola.append((self.b + en, f))
+
+    # --- motor ---
+    def _base(self, k):
+        a, z, b0, dura = self.base[k]
+        return entre(a, z, suave((self.b - b0) / dura))
+
+    def _avanzar(self, t):
+        ahora, o = time.time(), OIDO
+        if self.t is None or t < self.t - 1:
+            self._partir()
+            self.t, self.reloj = t, ahora
+        if ahora - self.reloj < 0.015:
             return
+        real, dt = min(0.3, ahora - self.reloj), max(0.0, min(0.6, t - self.t))
         self.reloj, self.t = ahora, t
-        self.nivel += (o.lenta - self.nivel) * min(1.0, dt * 2.0)
-        self.bajo += (o.bajo - self.bajo) * min(1.0, dt * (7.0 if o.bajo > self.bajo else 2.5))
-        if not self.pal:
-            _vibra_actualizar(o)
-        _, dg, beat = o.pulso()
-        lleva = t - self.t0
-        toca = min(26.0, max(2.5, self.beats * beat)) if o.largo > 0.05 else 14.0
-        # cambia cuando cae un beat (si no hay ritmo claro, cambia igual un poco después)
-        if lleva >= toca - 0.1 and (dg < 0.2 or lleva > toca + 1.5):
-            self.n, self.t0 = self.n + 1, t
-
-    def _color(self, k, n):
-        pal = self.pal
-        if not pal:                                  # el color de la canción con su contrario y un amigo
-            h = VIBRA["tono"]
-            pal = [hsv(h), hsv(h + 0.42), hsv(h + 0.14), hsv(h - 0.16)]
-        fig = self.figuras[n % len(self.figuras)]
-        return pal[(int(fig[k]) + (n // len(self.figuras)) * self.giro) % len(pal)]
+        _vibra_actualizar(o)
+        n, dg, P = o.pulso()
+        seguro = o.confianza > 0.35
+        if seguro:
+            self.P = P * 2 if P < 0.43 else P          # canciones muy rápidas: a la mitad, para que no maree
+        self.b += dt / self.P
+        if seguro and 0.95 < dt / max(real, 1e-3) < 1.05:   # se engancha de a poco al golpe de la canción
+            fase = dg / self.P if self.P == P else ((n % 2) * P + dg) / self.P
+            err = (fase - self.b + 0.5) % 1.0 - 0.5
+            self.b = max(self.b - 0.01, self.b + err * min(0.25, real * 3))
+        self.energia += ((o.vibra()[1] if o.largo > 0.05 else 0.25) - self.energia) * min(1.0, real * 0.7)
+        if self.cola:
+            listos = [f for f in self.cola if f[0] <= self.b]
+            self.cola = [f for f in self.cola if f[0] > self.b]
+            for _, f in sorted(listos, key=lambda x: x[0]):
+                f()
+        tic = int(self.b * 2)                          # dos tics por beat
+        while self.tic < tic:
+            self.tic += 1
+            if self.tic and self.tic % (self.cada * 2) == 0:
+                self.vuelta += 1
+            if getattr(o, "t_drop", 0) > self.drop + 1 and ahora - o.t_drop < 1:   # la canción revienta: cruce de triángulos
+                self.drop = o.t_drop
+                for j in range(4):
+                    self.golpe("135" if j % 2 else "246", self.c(j), 1.0, 0.8, en=j * 0.5)
+            self.rutina(self, self.tic)
 
     def __call__(self, i, t):
-        self._actualizar(t)
+        self._avanzar(t)
         k = k_(i)
-        x = suave((t - self.t0) / 0.9)               # el cambio dura menos de un segundo: se nota, pero no golpea
-        c = entre(self._color(k, self.n - 1), self._color(k, self.n), x) if self.n else self._color(k, 0)
-        v = 0.72 + 0.28 * self.nivel
-        if self.mueve == "centro":                   # 2 y 5 siguen el bajo
-            v = 0.62 + 0.38 * self.bajo if k in (1, 4) else 0.85
-        elif self.mueve == "triangulos":             # cuando uno sube, el otro baja un poquito
-            v = 0.66 + 0.34 * (self.bajo if k % 2 == 0 else 1 - self.bajo)
-        elif self.mueve == "filas":                  # el volumen sube por las filas 1-6, 2-5, 3-4
-            v = 0.64 + 0.36 * suave(self.nivel * 2.6 - min(k, 5 - k) * 0.5)
-        return escala(c, v)
+        col, b0, fuerza, cola = self.golpes[k]
+        x = (self.b - b0) / cola
+        v = fuerza * (1 - suave(x)) if 0 <= x < 1 else 0.0
+        return entre(escala(self._base(k), self.piso + 0.1 * OIDO.lenta), col, v)
 
 
-_TRI, _LAD, _FIL, _DIA, _PUN = "010101", "000111", "012210", "012012", "011110"
-_PIEZA = [   # clave, nombre, descripción, paleta (None = la elige la canción), figuras, beats, qué se mueve
-    ("pz_vibra", "DJ de pieza", "Elige el color de la canción y su contrario, y cambia de figura cada 16 golpes", None, [_TRI, _FIL, _LAD, _DIA], 16, "todo"),
-    ("pz_vinilo", "Vinilo", "Tres colores dan la vuelta al riel, un paso cada 8 golpes", (_VI, _N, _TQ), ["001122", "200112", "220011", "122001", "112200", "011220"], 8, "todo"),
-    ("pz_lados", "Lado A, lado B", "Izquierda de un color y derecha de otro, y se van renovando", (_AZ, _RS, _TQ, _N), [_LAD], 16, "todo"),
-    ("pz_unoauno", "De a un foco", "El color nuevo entra foco por foco, siguiendo la canción", (_RS, _AZ, _AM, _VI), ["000000", "100000", "100010", "101010", "101011", "111011"], 4, "todo"),
-    ("pz_filas", "Equalizer tranqui", "Con el volumen se van avivando las filas, sin apagarse", (_CE, _VI, _RS, _N), [_FIL], 16, "filas"),
-    ("pz_bajo", "Contrabajo", "La 2 y la 5 siguen el bajo; las otras acompañan", (_AZ, _N, _VI, _TQ), ["010010"], 16, "centro"),
-    ("pz_voces", "Dos voces", "Los dos triángulos se contestan con el bajo", (_MG, _CE, _N, _VI), [_TRI], 16, "triangulos"),
-    ("pz_lofi", "Lo-fi", "Naranjo, violeta y turquesa en diagonal, para estudiar o leer", (_N, _VI, _TQ), [_DIA, _FIL], 16, "todo"),
-    ("pz_medianoche", "Medianoche", "Azul, violeta y rojo para escuchar a oscuras", (_AZ, _R, _VI), [_PUN, _TRI, _LAD], 16, "centro"),
-    ("pz_romance", "Balada", "Rojo, fucsia y violeta para canciones lentas", (_R, _VI, _RS, _N), [_TRI, _DIA, _PUN], 16, "triangulos"),
-    ("pz_isla", "Reggae en la isla", "Verde, amarillo y rojo, como corresponde", (_V, _AM, _R), [_FIL, _DIA, _TRI], 16, "filas"),
-    ("pz_nube", "Disco completo", "Cada 32 golpes cambia todo: casi un color por verso", (_VI, _CE, _RS, _AM, _AZ, _N), [_TRI, _LAD], 32, "todo"),
+def _azul_hielo(c):
+    return entre(c, BLANCO, 0.55)
+
+
+# ---- rutinas: n son medios beats (n par = cae el golpe) ----
+def rt_pintor(s, n):                       # cada golpe pinta un foco, y ese color se queda
+    if n % 2 == 0:
+        j = n // 2
+        x = "146352"[j % 6]
+        col = s.c(j // 6 + (2 if j % 2 else 0))
+        s.pintar(x, col, dura=0.15)
+        s.golpe(x, entre(col, BLANCO, 0.2), 1.0, 2.6)
+
+
+_BARRIDOS = ["1 2 3 4 5 6", "16 25 34", "135 246", "6 5 4 3 2 1", "34 25 16", "14 25 36", "25 1346", "1 5 3 6 2 4"]
+
+
+def rt_barridos(s, n):                     # un color nuevo barre la pieza, cada vez con otro dibujo
+    if n % 8 == 0:
+        j = n // 8
+        pasos = _BARRIDOS[j % len(_BARRIDOS)].split()
+        salto = 2.4 / len(pasos)
+        for m, x in enumerate(pasos):
+            col = s.c(j + (1 if len(pasos) < 4 and m % 2 else 0))
+            s.pintar(x, col, en=m * salto, dura=0.15)
+            s.golpe(x, entre(col, BLANCO, 0.15), 1.0, 2.8, en=m * salto)
+
+
+def rt_triangulos(s, n):                   # 2-4-6 y 1-3-5, con una frase de a dos al final
+    if n % 16 == 0:
+        s.pintar("135", s.c(n // 16), dura=0.4)
+        s.pintar("246", s.c(n // 16 + 1), dura=0.4)
+    if n % 2 == 0:
+        j = n // 2 % 8
+        x = ("246", "135", "246", "135", "15", "24", "15", "36")[j]
+        s.golpe(x, s.c(n // 16 + 2 + j % 2), 1.0, 1.3)
+
+
+def rt_pelotas(s, n):                      # dos luces frente a frente dan vueltas; cambian de sentido
+    if n % 32 == 0:
+        s.pintar("123456", s.c(n // 32 + 3), dura=1.0)
+    if n % 2 == 0:
+        j = n // 2
+        p = j % 16 if j // 16 % 2 == 0 else 15 - j % 16
+        s.golpe(str(p % 6 + 1), s.c(0), 1.0, 2.3)
+        s.golpe(str((p + 3) % 6 + 1), s.c(1), 1.0, 2.3)
+
+
+def rt_pregunta(s, n):                     # la izquierda pregunta, la derecha contesta en otro color
+    if n % 32 == 0:
+        s.pintar("123", s.c(n // 32), dura=0.5)
+        s.pintar("456", s.c(n // 32 + 1), dura=0.5)
+    q = n % 16
+    frase = ("1 2 3 _ _ _ _ _ 6 5 4 _ _ _ _ _", "13 _ 2 _ 13 _ _ _ 46 _ 5 _ 46 _ _ _", "3 _ 3 2 1 _ _ _ 4 _ 4 5 6 _ _ _",
+             "2 _ 5 _ 1 _ 6 _ 3 _ 4 _ 123 _ 456 _")[n // 16 % 4].split()[q]
+    if frase != "_":
+        izq = frase[0] in "123"
+        s.golpe(frase, s.c(2 if izq else 3), 1.0, 1.7)
+
+
+def rt_relampago(s, n):                    # base profunda y un destello helado 1-4-6-3-5, como el que te gustó
+    if n % 32 == 0:
+        s.pintar("135", s.c(0), dura=1.0)
+        s.pintar("246", s.c(1), dura=1.0)
+    q = n % 16
+    if q < 8 and q % 4 == 0:
+        s.golpe("25" if q == 0 else "14" if n // 16 % 2 else "36", s.c(2), 0.9, 1.8)
+    if q >= 9 and q <= 13:
+        x = ("14635", "53641", "25163")[n // 16 % 3][q - 9]
+        s.golpe(x, _azul_hielo(s.c(3)), 1.0, 1.6)
+
+
+def rt_eco(s, n):                          # un golpe que rebota en los vecinos y vuelve del frente
+    if n % 32 == 0:
+        s.pintar("123456", s.c(n // 32), dura=0.8)
+    if n % 4 == 0:
+        k = (0, 3, 5, 2, 4, 1)[n // 4 % 6]
+        col = s.c(n // 32 + 1 + n // 4 % 2)
+        for d, fza, en in ((0, 1.0, 0), (1, 0.75, 0.5), (-1, 0.75, 0.5), (2, 0.5, 1.0), (-2, 0.5, 1.0), (3, 0.9, 1.5)):
+            s.golpe(str((k + d) % 6 + 1), col if d != 3 else s.c(n // 32 + 3), fza, 1.2, en=en)
+
+
+def rt_contrabajo(s, n):                   # pum al medio (2-5), y las puntas contestan a destiempo
+    if n % 32 == 0:
+        s.pintar("25", s.c(n // 32), dura=0.5)
+        s.pintar("1346", s.c(n // 32 + 1), dura=0.5)
+    q = n % 8
+    if q in (0, 4):
+        s.golpe("25", s.c(n // 32 + 2), 1.0, 1.5)
+    elif q in (3, 6, 7):
+        s.golpe({3: "16", 6: "34", 7: "14" if n // 8 % 2 else "36"}[q], s.c(n // 32 + 3), 0.85, 1.0)
+
+
+def rt_equis(s, n):                        # las diagonales se cruzan y van quedando pintadas
+    if n % 4 == 0:
+        j = n // 4
+        x = ("14", "36", "25", "36", "14", "25")[j % 6]
+        s.pintar(x, s.c(j), dura=0.2)
+        s.golpe(x, entre(s.c(j), BLANCO, 0.25), 1.0, 2.2)
+    elif n % 4 == 2:
+        s.golpe(("25", "14", "36")[n // 4 % 3], s.c(n // 4 + 2), 0.6, 1.0)
+
+
+def rt_solista(s, n):                      # una canta largo y dos le hacen coro
+    if n % 32 == 0:
+        s.pintar("123456", s.c(n // 32 + 2), dura=1.0)
+    if n % 8 == 0:
+        s.golpe("153624"[n // 8 % 6], s.c(0), 1.0, 4.2)
+    elif n % 8 in (3, 5):
+        yo = "153624"[n // 8 % 6]
+        coro = [x for x in ("246" if yo in "135" else "135")]
+        s.golpe(coro[(n // 8) % 3] + coro[(n // 8 + 1) % 3], s.c(1), 0.8, 1.2)
+
+
+def rt_filas(s, n):                        # una ola de color va y vuelve por las filas, y en cada vuelta pinta
+    if n % 2 == 0:
+        j = n // 2
+        x = ("16", "25", "34", "25")[j % 4]
+        s.golpe(x, s.c(j // 4 + 1), 1.0, 1.8)
+        if j % 4 < 3 and j // 4 % 2 == 0:
+            s.pintar(x, s.c(j // 8), en=0.5, dura=0.6)
+
+
+_SUAVES, _MOVIDAS = (rt_pintor, rt_eco, rt_relampago, rt_solista, rt_barridos), (rt_triangulos, rt_contrabajo, rt_pelotas, rt_pregunta, rt_equis, rt_filas)
+
+
+def rt_todo(s, n):                         # arma un show: elige la rutina según cómo va la canción
+    if n % 32 == 0:
+        lista = _MOVIDAS if s.energia > 0.42 else _SUAVES
+        anterior = getattr(s, "toca", None)
+        s.toca = random.choice([r for r in lista if r is not anterior])
+        s.pintar("135", s.c(0), dura=0.5)
+        s.pintar("246", s.c(1), dura=0.5)
+    s.toca(s, n)
+
+
+_PIEZA = [   # clave, nombre, descripción, rutina, paletas (None = las elige la canción), piso, intensidad, dibujo de la tarjeta
+    ("pz_vibra", "DJ de pieza", "Mezcla todas las de abajo y elige según cómo va la canción", rt_todo, None, .34, 90, "246 135 246 135|1 4 6 3 5 2|16 25 34 25"),
+    ("pz_pintor", "Pintor", "Cada golpe pinta un foco de otro color, y así se queda", rt_pintor, _PALS_PZ, .5, 90, "1 14 146 1346 13456 123456"),
+    ("pz_barridos", "Barridos", "Un color nuevo cruza la pieza, cada vez con otro dibujo", rt_barridos, _PALS_PZ, .5, 90, "1 2 3 4 5 6 _ _|16 25 34 _|135 246 _"),
+    ("pz_tri", "Dos, cuatro, seis", "2-4-6, después 1-3-5, y remata la 1 con la 5", rt_triangulos, _PALS_PZ, .3, 90, "246 135 246 135 15 24 15 36"),
+    ("pz_pelotas", "Dos que se siguen", "Dos luces dan la vuelta al riel, siempre frente a frente", rt_pelotas, _PALS_PZ, .28, 90, "1/4 2/5 3/6 4/1 5/2 6/3"),
+    ("pz_pregunta", "Pregunta y respuesta", "La izquierda toca una frase y la derecha le contesta", rt_pregunta, _PALS_PZ, .28, 90, "1 2 3 _ 6 5 4 _|13 2 13 _ 46 5 46 _"),
+    ("pz_relampago", "Destello 1-4-6-3-5", "Base oscura y un destello helado que salta por la pieza", rt_relampago, [(_AZ, _VI, _MG, _CE), (_VI, _R, _N, _BL), (_AZ, _TQ, _RS, _CE)], .3, 85, "25:2 36:2 1 4 6 3 5 _"),
+    ("pz_eco", "Eco", "Un golpe que rebota en los vecinos y vuelve del frente", rt_eco, _PALS_PZ, .28, 90, "1 26 35 4 4 35 26 1"),
+    ("pz_bajo", "Contrabajo", "El bajo al medio y las puntas contestan a destiempo", rt_contrabajo, _PALS_PZ, .28, 90, "25 16 25 34 14 25 16 36"),
+    ("pz_equis", "La equis", "Las diagonales se cruzan y van quedando pintadas", rt_equis, _PALS_PZ, .42, 90, "14 25 36 14 25 36"),
+    ("pz_solista", "Solista y coro", "Un foco canta largo y otros dos le hacen coro", rt_solista, _PALS_PZ, .26, 85, "1:2 1/24 1:2 1/46|5:2 5/46 5:2 5/26"),
+    ("pz_filas", "Va y vuelve", "Una ola de color cruza las filas y en cada pasada las pinta", rt_filas, _PALS_PZ, .4, 90, "16 25 34 25"),
 ]
-for _clave, _nom, _desc, _pal, _figs, _beats, _mueve in _PIEZA:
-    _p4 = list(_pal or (_RS, _TQ, _N, _VI))
-    EFECTOS[_clave] = (_nom, "", "DJ para la pieza", _desc, _p4[:3], _DJPieza(_pal, _figs, _beats, _mueve), 0.1, True)
-    COREO_DE[_clave] = [_figs[min(2, len(_figs) - 1) if _clave == "pz_unoauno" else 0], 0, 0, [list(c) for c in _p4]]
-    AJUSTE_REC[_clave] = (100, 45 if _clave == "pz_medianoche" else 75)
+for _clave, _nom, _desc, _rut, _ps, _piso, _bri, _dib in _PIEZA:
+    _p4 = list((_ps or _PALS_PZ)[0])
+    EFECTOS[_clave] = (_nom, "", "DJ para la pieza", _desc, _p4[:3], _Show(_rut, _ps, _piso), 0.06, True)
+    COREO_DE[_clave] = [_dib, 0.6, 0.3, [list(c) for c in _p4]]
+    AJUSTE_REC[_clave] = (100, _bri)
 
 
 def ajuste_recomendado(k):
