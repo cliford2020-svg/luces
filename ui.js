@@ -1,6 +1,6 @@
 "use strict";
 // La página. No sabe cómo se manejan las luces: eso lo hace motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION = '9';
+const VERSION = '10';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -154,7 +154,7 @@ function pintaModos() {
   if (S.auto) c.push(`Al azar: ${D.tipos[S.auto.tipo][0].toLowerCase()}, cada ${S.auto.cada} min`);
   if (S.temp > 0) { const m = Math.ceil(S.temp / 60); c.push('Se apaga en ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + m % 60 + ' min' : m + ' min')); }
   if (S.dj && S.actual) {
-    if (S.dj.vibra && /^dj(_tierno|_onda|_fiesta)?$/.test(S.actual)) c.push(`<i style="background:${S.dj.color}"></i>${esc(S.dj.vibra.replace(/^\S+\s/, ''))}`);
+    if (S.dj.vibra && /^(dj(_tierno|_onda|_fiesta)?|pz_vibra)$/.test(S.actual)) c.push(`<i style="background:${S.dj.color}"></i>${esc(S.dj.vibra.replace(/^\S+\s/, ''))}`);
     if (S.dj.bpm) c.push(S.dj.bpm + ' BPM');
     if (S.actual.startsWith('dj')) c.push(esc(S.dj.estilo.replace('✨ ', '')));
   }

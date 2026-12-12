@@ -2711,6 +2711,83 @@ SUB_AMBIENTES = {g: v[0] for g, v in COREOS.items()}
 FIJOS = {k for k in _cor if COREO_DE[k][1] == 0} | {k for k, v in EFECTOS.items() if v[2] == "Para grabar"}
 
 
+# ======================================================================
+#  DJ PARA LA PIEZA: escuchan la música, pero para estar tranquilo.
+#  Los colores son fuertes y se quedan puestos; cambian justo en un beat, cada ciertos compases.
+#  Nunca se apaga un foco ni hay flashes: la música solo mueve un poco el brillo.
+# ======================================================================
+class _DJPieza:
+    """figuras: qué color lleva cada foco (1 a 6).  beats: cada cuántos golpes cambia.  mueve: quién sigue la música."""
+
+    def __init__(self, pal, figuras, beats, mueve, giro=1):
+        self.pal, self.figuras, self.beats, self.mueve, self.giro = pal, figuras, beats, mueve, giro
+        self.n, self.t0, self.t, self.reloj = 0, -9.0, None, 0.0
+        self.nivel = self.bajo = 0.0
+
+    def _actualizar(self, t):
+        o, ahora = OIDO, time.time()
+        if self.t is None or t < self.t - 1:         # recién elegido: parte de nuevo
+            self.n, self.t0, self.t = 0, t - 1.0, t
+        dt = min(0.3, ahora - self.reloj)
+        if dt < 0.02:
+            return
+        self.reloj, self.t = ahora, t
+        self.nivel += (o.lenta - self.nivel) * min(1.0, dt * 2.0)
+        self.bajo += (o.bajo - self.bajo) * min(1.0, dt * (7.0 if o.bajo > self.bajo else 2.5))
+        if not self.pal:
+            _vibra_actualizar(o)
+        _, dg, beat = o.pulso()
+        lleva = t - self.t0
+        toca = min(26.0, max(2.5, self.beats * beat)) if o.largo > 0.05 else 14.0
+        # cambia cuando cae un beat (si no hay ritmo claro, cambia igual un poco después)
+        if lleva >= toca - 0.1 and (dg < 0.2 or lleva > toca + 1.5):
+            self.n, self.t0 = self.n + 1, t
+
+    def _color(self, k, n):
+        pal = self.pal
+        if not pal:                                  # el color de la canción con su contrario y un amigo
+            h = VIBRA["tono"]
+            pal = [hsv(h), hsv(h + 0.42), hsv(h + 0.14), hsv(h - 0.16)]
+        fig = self.figuras[n % len(self.figuras)]
+        return pal[(int(fig[k]) + (n // len(self.figuras)) * self.giro) % len(pal)]
+
+    def __call__(self, i, t):
+        self._actualizar(t)
+        k = k_(i)
+        x = suave((t - self.t0) / 0.9)               # el cambio dura menos de un segundo: se nota, pero no golpea
+        c = entre(self._color(k, self.n - 1), self._color(k, self.n), x) if self.n else self._color(k, 0)
+        v = 0.72 + 0.28 * self.nivel
+        if self.mueve == "centro":                   # 2 y 5 siguen el bajo
+            v = 0.62 + 0.38 * self.bajo if k in (1, 4) else 0.85
+        elif self.mueve == "triangulos":             # cuando uno sube, el otro baja un poquito
+            v = 0.66 + 0.34 * (self.bajo if k % 2 == 0 else 1 - self.bajo)
+        elif self.mueve == "filas":                  # el volumen sube por las filas 1-6, 2-5, 3-4
+            v = 0.64 + 0.36 * suave(self.nivel * 2.6 - min(k, 5 - k) * 0.5)
+        return escala(c, v)
+
+
+_TRI, _LAD, _FIL, _DIA, _PUN = "010101", "000111", "012210", "012012", "011110"
+_PIEZA = [   # clave, nombre, descripción, paleta (None = la elige la canción), figuras, beats, qué se mueve
+    ("pz_vibra", "DJ de pieza", "Elige el color de la canción y su contrario, y cambia de figura cada 16 golpes", None, [_TRI, _FIL, _LAD, _DIA], 16, "todo"),
+    ("pz_vinilo", "Vinilo", "Tres colores dan la vuelta al riel, un paso cada 8 golpes", (_VI, _N, _TQ), ["001122", "200112", "220011", "122001", "112200", "011220"], 8, "todo"),
+    ("pz_lados", "Lado A, lado B", "Izquierda de un color y derecha de otro, y se van renovando", (_AZ, _RS, _TQ, _N), [_LAD], 16, "todo"),
+    ("pz_unoauno", "De a un foco", "El color nuevo entra foco por foco, siguiendo la canción", (_RS, _AZ, _AM, _VI), ["000000", "100000", "100010", "101010", "101011", "111011"], 4, "todo"),
+    ("pz_filas", "Equalizer tranqui", "Con el volumen se van avivando las filas, sin apagarse", (_CE, _VI, _RS, _N), [_FIL], 16, "filas"),
+    ("pz_bajo", "Contrabajo", "La 2 y la 5 siguen el bajo; las otras acompañan", (_AZ, _N, _VI, _TQ), ["010010"], 16, "centro"),
+    ("pz_voces", "Dos voces", "Los dos triángulos se contestan con el bajo", (_MG, _CE, _N, _VI), [_TRI], 16, "triangulos"),
+    ("pz_lofi", "Lo-fi", "Naranjo, violeta y turquesa en diagonal, para estudiar o leer", (_N, _VI, _TQ), [_DIA, _FIL], 16, "todo"),
+    ("pz_medianoche", "Medianoche", "Azul, violeta y rojo para escuchar a oscuras", (_AZ, _R, _VI), [_PUN, _TRI, _LAD], 16, "centro"),
+    ("pz_romance", "Balada", "Rojo, fucsia y violeta para canciones lentas", (_R, _VI, _RS, _N), [_TRI, _DIA, _PUN], 16, "triangulos"),
+    ("pz_isla", "Reggae en la isla", "Verde, amarillo y rojo, como corresponde", (_V, _AM, _R), [_FIL, _DIA, _TRI], 16, "filas"),
+    ("pz_nube", "Disco completo", "Cada 32 golpes cambia todo: casi un color por verso", (_VI, _CE, _RS, _AM, _AZ, _N), [_TRI, _LAD], 32, "todo"),
+]
+for _clave, _nom, _desc, _pal, _figs, _beats, _mueve in _PIEZA:
+    _p4 = list(_pal or (_RS, _TQ, _N, _VI))
+    EFECTOS[_clave] = (_nom, "", "DJ para la pieza", _desc, _p4[:3], _DJPieza(_pal, _figs, _beats, _mueve), 0.1, True)
+    COREO_DE[_clave] = [_figs[min(2, len(_figs) - 1) if _clave == "pz_unoauno" else 0], 0, 0, [list(c) for c in _p4]]
+    AJUSTE_REC[_clave] = (100, 45 if _clave == "pz_medianoche" else 75)
+
+
 def ajuste_recomendado(k):
     """(velocidad, brillo) con que parte cada efecto."""
     return AJUSTE_REC.get(k, (100, 100))
