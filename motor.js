@@ -185,13 +185,19 @@ def poner_mio(cols_json, mov):
     cols = [tuple(c) for c in json.loads(cols_json)]
     E.MIO.update(colores=cols, mov=mov, firma=(tuple(cols), mov), fn=E._fabricar_mio(cols, mov))
 
+def pintar(cols_json):
+    E.poner_pintura(json.loads(cols_json))
+
+def tocar(k, r, g, b):
+    E.tocar(k, (r, g, b))
+
 def alimentar(a):
     O.alimentar(a.to_py())
 
 def dj():
     return json.dumps(E.estado_dj())
 `);
-  for (const n of ['cuadro', 'rapidez', 'poner_mio', 'alimentar', 'dj']) py[n] = pyodide.globals.get(n);
+  for (const n of ['pintar', 'tocar', 'cuadro', 'rapidez', 'poner_mio', 'alimentar', 'dj']) py[n] = pyodide.globals.get(n);
   PY = pyodide;
   py.poner_mio(JSON.stringify(MIO.colores), MIO.mov);
   $('cargando').hidden = true;
@@ -301,6 +307,8 @@ const Motor = {
     try { await cargarMotor(); } catch (e) { $('cargando').textContent = 'No se pudo cargar el motor de efectos. Revisa tu internet y recarga la página. (' + e + ')'; }
   },
   prender(k) { AUTO = null; encender(k); avisar(); },
+  pintar(cols) { if (PY) py.pintar(JSON.stringify(cols)); if (ACT !== 'pintar') this.prender('pintar'); },
+  tocar(k, c) { if (PY) py.tocar(k, c[0], c[1], c[2]); },
   vivo() {                               // lo que están haciendo las luces en este instante, para dibujarlo
     if (!PY || !ACT) return null;
     const p = py.cuadro(ACT, tiempo(), BRILLO / 100), v = p.toJs(); p.destroy(); return v;

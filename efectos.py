@@ -1999,6 +1999,10 @@ MIO = {"colores": [(255, 80, 150), (120, 80, 255), (255, 150, 60)], "mov": "Ola"
 
 
 def _fabricar_mio(colores, mov):
+    if mov == "Fijo" and len(colores) == N:
+        return lambda i, t: tuple(colores[k_(i)])
+    if mov in CLASE_VIVA:
+        return CLASE_VIVA[mov](colores)
     if mov == "Fijo":
         return lambda i, t: mezcla((0.5 if i == TV else k_(i) / N), colores) if len(colores) > 1 else colores[0]
     if mov in MOV_TRANQUILOS:
@@ -2776,29 +2780,42 @@ _MOMENTOS = [   # clave, nombre, descripción, intensidad, reparto, colores
     ("frio", "Noche fría", "Brasas: ámbar, cobre y rojo", 60, "012210", [(255, 66, 4), (255, 104, 16), (210, 18, 8)]),
     ("calor", "Noche de calor", "Agua y azul, para refrescar", 45, "010101", [(0, 190, 190), (0, 90, 220)]),
 ]
-_TONOS = [
-    ("vino", "Vino y ámbar", "Rojo oscuro con luz de vela", 60, "010010", [(150, 4, 36), (255, 110, 22)]),
-    ("lavanda", "Lavanda y durazno", "Frío de un lado, cálido del otro", 60, "000111", [(130, 90, 230), (255, 122, 66)]),
-    ("cobre", "Azul noche y cobre", "El cobre cruza en diagonal", 60, "100100", [(14, 34, 170), (255, 88, 20)]),
-    ("bosque", "Bosque y miel", "Verde hondo con puntas doradas", 60, "011110", [(255, 134, 20), (0, 105, 48)]),
-    ("ciruela", "Rosa viejo y ciruela", "Tres tonos del mismo ramo", 60, "012210", [(226, 72, 96), (160, 30, 110), (92, 14, 120)]),
-    ("arena", "Petróleo y arena", "Mar de noche y arena tibia", 60, "110011", [(255, 150, 72), (0, 96, 122)]),
-    ("terracota", "Terracota y rosa", "Tierra cocida y flor", 60, "010101", [(226, 62, 20), (236, 66, 110)]),
-    ("indigo", "Índigo y lila", "De oscuro a claro por el riel", 60, "012210", [(36, 14, 160), (86, 40, 210), (160, 100, 240)]),
-    ("salvia", "Salvia y crema", "Verde apagado con blanco tibio", 65, "010010", [(96, 168, 96), (255, 190, 124)]),
-    ("cereza", "Cereza y azul", "Contraste fuerte, quieto", 55, "000111", [(214, 6, 44), (18, 40, 190)]),
-    ("menta", "Uva y menta", "Morado con un respiro verde", 55, "001100", [(98, 16, 170), (40, 200, 140)]),
-    ("coral", "Coral y océano", "Arrecife de tarde", 60, "012210", [(0, 70, 170), (0, 150, 170), (255, 84, 56)]),
-    ("miel", "Miel y frambuesa", "Dulce y cálido", 60, "101101", [(224, 18, 80), (255, 142, 26)]),
-    ("atardecer", "Atardecer", "Naranjo, rosado y morado, en orden", 65, "012210", [(255, 92, 12), (240, 44, 84), (120, 24, 170)]),
-    ("aurora", "Aurora", "Verde, agua y violeta", 50, "012210", [(10, 170, 90), (0, 130, 160), (92, 30, 190)]),
-    ("humo", "Rosa y humo", "Rosa pálido con gris azulado", 50, "010101", [(240, 112, 120), (96, 110, 160)]),
-    ("oceano", "Mar adentro", "Azules de distinta profundidad", 50, "012210", [(0, 120, 190), (0, 64, 190), (16, 22, 130)]),
-    ("burdeo", "Burdeo y lila", "Oscuro, con una luz suave al medio", 50, "010010", [(128, 4, 40), (168, 96, 230)]),
+_HEX = lambda *x: [tuple(int(h[j:j + 2], 16) for j in (0, 2, 4)) for h in x]
+_TONOS = [   # colores fuertes, quietos
+    ("rojoazul", "Rojo y azul", "Mitad y mitad, sin medias tintas", 85, "000111", _HEX("ff0000", "0020ff")),
+    ("miami", "Miami", "Rosado y celeste, uno y uno", 85, "010101", _HEX("ff0080", "00c8ff")),
+    ("bandera", "Brasil", "Verde, amarillo y azul", 85, "012210", _HEX("00d020", "ffc800", "0030ff")),
+    ("toro", "Toro", "Todo rojo y una sola luz blanca", 85, "000010", _HEX("ff0000", "fff0e0")),
+    ("sandia", "Sandía", "Rojo al centro y verde en los bordes", 85, "011110", _HEX("00e030", "ff0030")),
+    ("ultravioleta", "Ultravioleta", "Violeta puro con una punta verde neón", 85, "000001", _HEX("6000ff", "60ff00")),
+    ("atardeceribiza", "Ibiza", "Amarillo, naranjo, rosado y morado en orden", 85, "012345", _HEX("ffc000", "ff7000", "ff2800", "ff0060", "d000b0", "7000ff")),
+    ("arcoiris", "Arcoíris", "Seis focos, seis colores", 85, "012345", _HEX("ff0000", "ff8000", "ffe000", "00ff20", "0040ff", "b000ff")),
+    ("tropico", "Papagayo", "Rojo, azul, amarillo y verde", 85, "012330", _HEX("ff0000", "0040ff", "ffc800", "00e040")),
+    ("acido", "Ácido", "Lima y fucsia en triángulos", 85, "010101", _HEX("90ff00", "ff00a0")),
+    ("marte", "Marte", "Rojo con el fondo naranjo quemado", 85, "001100", _HEX("e00000", "ff6000")),
+    ("artico", "Hielo", "Celeste y blanco con azul al fondo", 85, "012210", _HEX("00d0ff", "e0f4ff", "0040ff")),
+    ("villano", "Villano", "Verde y morado en diagonal", 85, "011001", _HEX("00ff30", "8000ff")),
+    ("chicle", "Chicle", "Rosado por lado y lado, turquesa al medio", 85, "010010", _HEX("ff3090", "00ffc0")),
+    ("casino", "Casino", "Rojo, verde y dorado", 85, "012012", _HEX("ff0010", "00b020", "ffa800")),
+    ("calipso", "Calipso", "Turquesa y naranjo frente a frente", 85, "000111", _HEX("00ffd0", "ff5000")),
+    ("realeza", "Realeza", "Azul eléctrico y dorado", 85, "010010", _HEX("0010ff", "ffb000")),
+    ("dragon", "Dragón", "Rojo, naranjo y una lengua verde", 85, "012200", _HEX("ff0000", "ff6000", "30ff00")),
+    ("galaxia", "Galaxia", "Morado, azul y fucsia", 85, "012210", _HEX("5000ff", "0030ff", "ff00b0")),
+    ("limon", "Limonada", "Amarillo con verde lima", 85, "010101", _HEX("ffe000", "60ff00")),
+    ("cereza2", "Cerezas", "Rojo y rosado con un tallo verde", 85, "010020", _HEX("ff0020", "ff2080", "00d040")),
+    ("semaforo", "Semáforo", "Rojo, amarillo y verde por filas", 85, "012210", _HEX("ff0000", "ffb000", "00ff20")),
+    ("tokio", "Tokio", "Fucsia, azul y una luz roja", 85, "001012", _HEX("ff00c0", "2000ff", "ff0000")),
+    ("lagos", "Laguna", "Azul al fondo, verde agua cerca", 85, "012210", _HEX("00ffa0", "00a0ff", "0020e0")),
+    ("halloween", "Halloween", "Naranjo y morado", 85, "010101", _HEX("ff5800", "7000ff")),
+    ("navidad", "Navidad", "Rojo y verde con puntas doradas", 85, "012120", _HEX("ffb030", "ff0000", "00d020")),
+    ("candela", "Candela", "Naranjo, rojo y fucsia bien prendidos", 85, "012210", _HEX("ff8000", "ff1000", "ff0080")),
+    ("medusa", "Medusa", "Celeste y violeta con una punta rosada", 85, "001122", _HEX("00c0ff", "7000ff", "ff40b0")),
+    ("helado", "Helado de frutas", "Frutilla, mango y menta", 85, "001122", _HEX("ff2060", "ffa000", "20ffa0")),
+    ("apuesta", "Uno contra cinco", "Cinco azules y un naranjo", 85, "000100", _HEX("0020ff", "ff6000")),
 ]
-SUB_FIJAS = {"Para cada momento": "Elige lo que vas a hacer", "Tonos de la pieza": "Combinaciones que se quedan quietas"}
+SUB_FIJAS = {"Para cada momento": "Leer, dormir, ver una película", "Colores fuertes": "Se quedan puestos. Elige el que te tinque"}
 _fijas = {}
-for _grupo, _lista in (("Para cada momento", _MOMENTOS), ("Tonos de la pieza", _TONOS)):
+for _grupo, _lista in (("Para cada momento", _MOMENTOS), ("Colores fuertes", _TONOS)):
     for _clave, _nom, _desc, _bri, _txt, _pal in _lista:
         _clave = "fj_" + _clave
         _fijas[_clave] = (_nom, "", _grupo, _desc, _pal, hacer_fijo(_txt, _pal), 0.3, False)
@@ -3244,6 +3261,586 @@ for _clave, _nom, _desc, _ps, *_ in _CLUB_DEF[:7] + [("dv_subida", "Subida y ca�
     EFECTOS[_clave] = (_nom, "", "DJ en vivo", _desc, list(_ps[0]), CLUB[_clave], 0.04, True)
 
 
+# ======================================================================
+#  EFECTOS VIVOS: cada uno es una pequeña simulación con su propia historia, no un mismo dibujo con otro color.
+#  Reciben una paleta, así que también los usa "Inventa una".
+#  El riel: 0..5 = focos 1..6.  Izquierda 0-1-2 (cerca -> fondo), derecha 3-4-5 (fondo -> cerca).
+# ======================================================================
+def _suma(a, b, f=1.0):
+    return [min(255.0, a[j] + b[j] * f) for j in range(3)]
+
+
+def _mez(a, b, f):
+    f = 0.0 if f < 0 else 1.0 if f > 1 else f
+    return [a[j] + (b[j] - a[j]) * f for j in range(3)]
+
+
+def _aro(a, b):                        # distancia dando la vuelta al riel
+    d = abs(a - b) % 6
+    return min(d, 6 - d)
+
+
+class _Vivo:
+    DT = 1 / 50
+
+    def __init__(self, pal):
+        self.pal, self.t = [tuple(c) for c in pal], None
+
+    def c(self, j):
+        return self.pal[int(j) % len(self.pal)]
+
+    def partir(self):
+        pass
+
+    def paso(self, dt):
+        pass
+
+    def decae(self, dt, cola):         # todo se va apagando (para los que pintan golpes)
+        f = math.exp(-dt / cola)
+        self.luz = [[v * f for v in x] for x in self.luz]
+
+    def __call__(self, i, t):
+        if self.t is None or t < self.t - 0.5 or t > self.t + 3:
+            self.r, self.luz, self.s, self.t = random.Random(), [[0.0] * 3 for _ in range(N)], 0.0, t
+            self.partir()
+            for _ in range(5):
+                self.paso(self.DT)
+        while self.t + self.DT <= t:
+            self.t += self.DT
+            self.s += self.DT
+            self.paso(self.DT)
+        return tuple(int(max(0, min(255, v))) for v in self.luz[k_(i)])
+
+
+# ---------------- tranquilos ----------------
+class V_Lava(_Vivo):                   # tres gotas gordas que suben, se juntan y se separan
+    def paso(self, dt):
+        s = self.s
+        gotas = [(2.5 + 2.6 * math.sin(s * .31) + .8 * math.sin(s * .77), 1), (2.5 + 2.7 * math.sin(s * .23 + 2), 2), (2.5 + 2.4 * math.cos(s * .41 + 1), 3)]
+        for k in range(N):
+            col = [v * .22 for v in self.c(0)]
+            for x, j in gotas:
+                col = _mez(col, self.c(j), 1.15 * math.exp(-((k - x) / .85) ** 2))
+            self.luz[k] = col
+
+
+class V_Agua(_Vivo):                   # reflejos del agua en el techo
+    def paso(self, dt):
+        s = self.s * 1.6
+        for k in range(N):
+            a = math.sin(s * 1.1 + k * 1.7) + math.sin(s * 1.63 - k * 2.3) + math.sin(s * .7 + k * .9)
+            b = max(0.0, a / 3) ** 2.2
+            self.luz[k] = _mez(_mez(self.c(0), self.c(1), .5 + .5 * math.sin(s * .35 + k)), _mez(self.c(2), BLANCO, .4), b * 1.5)
+            self.luz[k] = [v * (.45 + .75 * b) for v in self.luz[k]]
+
+
+class V_Pendulos(_Vivo):               # seis péndulos de distinto largo: se desordenan y cada tanto vuelven a juntarse
+    def paso(self, dt):
+        for k in range(N):
+            x = math.cos(2 * math.pi * self.s * (14 + k) / 40)
+            self.luz[k] = [v * (.25 + .75 * abs(x) ** .7) for v in (self.c(0) if x > 0 else self.c(1))]
+
+
+class V_Planetas(_Vivo):               # tres luces en órbita; cuando se alcanzan, sus colores se suman
+    def paso(self, dt):
+        s = self.s
+        for k in range(N):
+            col = [4.0, 2.0, 10.0]
+            for vel, j, ancho in ((.55, 0, .75), (-.34, 1, .95), (.19, 2, 1.2)):
+                col = _suma(col, self.c(j), math.exp(-(_aro(k, s * vel % 6) / ancho) ** 2))
+            self.luz[k] = col
+
+
+class V_Luciernagas(_Vivo):            # se prenden una a una en la oscuridad, y a veces se contestan
+    def partir(self):
+        self.v, self.prox = [[-9.0, 0] for _ in range(N)], 0.3
+
+    def paso(self, dt):
+        if self.s > self.prox:
+            k = self.r.choice([k for k in range(N) if self.s - self.v[k][0] > 2.2] or [0])
+            self.v[k] = [self.s, self.r.randrange(1, 5)]
+            if self.r.random() < .4:
+                self.v[(k + 3) % 6] = [self.s + .45, self.v[k][1]]
+            self.prox = self.s + self.r.uniform(.35, 1.3)
+        for k in range(N):
+            e = self.s - self.v[k][0]
+            b = 0 if e < 0 else e / .35 if e < .35 else max(0.0, 1 - (e - .35) / 1.9) ** 1.6
+            self.luz[k] = _mez([v * .07 for v in self.c(0)], self.c(self.v[k][1]), b)
+
+
+class V_Fogata(_Vivo):                 # llamas con ráfagas de viento
+    def partir(self):
+        self.f, self.meta = [.5] * N, [.5] * N
+
+    def paso(self, dt):
+        viento = .5 + .5 * math.sin(self.s * .5) * math.sin(self.s * .17)
+        for k in range(N):
+            if self.r.random() < dt * (5 + 7 * viento):
+                self.meta[k] = self.r.uniform(.12, 1)
+            self.f[k] += (self.meta[k] - self.f[k]) * dt * 9
+            x = self.f[k] * (len(self.pal) - 1)
+            self.luz[k] = [v * (.25 + .8 * self.f[k]) for v in _mez(self.c(int(x)), self.c(min(len(self.pal) - 1, int(x) + 1)), x % 1)]
+
+
+class V_Tormenta(_Vivo):               # nubes pesadas y, cada tanto, un rayo que salta 1-4-6-3-5
+    def partir(self):
+        self.rayo, self.n = 3.0, 0
+
+    def paso(self, dt):
+        for k in range(N):
+            x = .5 + .5 * math.sin(self.s * .4 + k * 1.1) * math.sin(self.s * .23 - k * .6)
+            self.luz[k] = [v * (.2 + .5 * x) for v in _mez(self.c(0), self.c(1), x)]
+        e = self.s - self.rayo
+        if e > 0:
+            for m, k in enumerate((0, 3, 5, 2, 4)):
+                q = e - m * .09
+                if q > 0:
+                    self.luz[k] = _mez(self.luz[k], _mez(self.c(2), BLANCO, .7), math.exp(-q / (.16 if m < 4 else .5)))
+            if e > 2.5:
+                self.rayo = self.s + self.r.uniform(2, 7)
+
+
+class V_Tinta(_Vivo):                  # cae una gota de tinta en un foco y el color se corre a los vecinos
+    def partir(self):
+        self.luz, self.prox, self.n = [list(map(float, self.c(0))) for _ in range(N)], .2, 1
+
+    def paso(self, dt):
+        if self.s > self.prox:
+            self.gota, self.col, self.n = self.r.randrange(N), self.c(self.n), self.n + 1
+            self.prox = self.s + self.r.uniform(2.2, 3.8)
+            self.fin = self.s + .9
+        if self.s < getattr(self, "fin", 0):
+            self.luz[self.gota] = _mez(self.luz[self.gota], self.col, dt * 12)
+        v = [list(x) for x in self.luz]
+        for k in range(N):
+            for j in range(3):
+                self.luz[k][j] += dt * .85 * (v[k - 1][j] + v[(k + 1) % 6][j] - 2 * v[k][j])
+
+
+class V_Eclipse(_Vivo):                # una sombra da la vuelta, con un borde de luz que la sigue
+    def paso(self, dt):
+        x = self.s * .42 % 6
+        for k in range(N):
+            d = (k - x + 3) % 6 - 3
+            base = _mez(self.c(0), self.c(1), .5 + .5 * math.sin(self.s * .2 + k * .5))
+            borde = math.exp(-((d + 1.35) / .42) ** 2)
+            sombra = math.exp(-(d / 1.0) ** 4)
+            self.luz[k] = _mez([v * (1 - .97 * sombra) for v in base], _mez(self.c(2), BLANCO, .45), borde)
+
+
+class V_Marea(_Vivo):                  # dos colores se disputan la orilla: uno entra, el otro se retira
+    def paso(self, dt):
+        borde = 2.5 + 2.6 * math.sin(self.s * .45) + .5 * math.sin(self.s * 1.3)
+        for k in range(N):
+            d = k - borde
+            self.luz[k] = _mez(self.c(0), self.c(1), .5 + d * 1.2)
+            self.luz[k] = _mez([v * .8 for v in self.luz[k]], _mez(self.c(2), BLANCO, .6), .85 * math.exp(-(d / .5) ** 2))
+
+
+# ---------------- locos ----------------
+class V_Pelota(_Vivo):                 # una pelota cae por el riel, rebota cada vez menos y la vuelven a lanzar
+    def partir(self):
+        self.y, self.v, self.n = 5.0, 0.0, 0
+
+    def paso(self, dt):
+        self.v -= 11 * dt
+        self.y += self.v * dt
+        self.decae(dt, .13)
+        if self.y < 0:
+            self.y, self.v, self.n = 0.0, -self.v * .8, self.n + 1
+            self.golpe = self.s
+            if self.v < 2.2:
+                self.v = 10.4
+        for k in range(N):
+            f = math.exp(-((k - self.y) / .55) ** 2)
+            if f > .05:
+                self.luz[k] = [max(a, b * f) for a, b in zip(self.luz[k], self.c(self.n))]
+        if self.s - getattr(self, "golpe", -9) < .05:
+            self.luz[0] = [255.0, 255.0, 255.0]
+
+
+class V_Billar(_Vivo):                 # tres bolas corren por el riel y se pegan entre ellas
+    def partir(self):
+        self.x, self.v, self.choque = [0.0, 2.0, 4.0], [3.2, -1.4, .6], [-9.0] * 3
+
+    def paso(self, dt):
+        for a in range(3):
+            self.x[a] = (self.x[a] + self.v[a] * dt) % 6
+            self.v[a] *= 1 - .05 * dt
+        for a, b in ((0, 1), (1, 2), (0, 2)):
+            d = (self.x[a] - self.x[b] + 3) % 6 - 3
+            if abs(d) < .5 and (self.v[a] - self.v[b]) * d < 0:
+                self.v[a], self.v[b] = self.v[b], self.v[a]
+                self.choque[a] = self.choque[b] = self.s
+        if sum(abs(v) for v in self.v) < 3.2:
+            self.v = [self.r.choice((-1, 1)) * self.r.uniform(2, 5) for _ in range(3)]
+        for k in range(N):
+            col = [0.0, 0.0, 6.0]
+            for a in range(3):
+                col = _suma(col, _mez(self.c(a), BLANCO, .8 * math.exp(-(self.s - self.choque[a]) / .12)), math.exp(-(_aro(k, self.x[a]) / .5) ** 2))
+            self.luz[k] = col
+
+
+class V_Culebra(_Vivo):                # una culebra persigue comida, crece, y cuando llena el riel revienta
+    def partir(self):
+        self.x, self.largo, self.sig, self.fin, self.comida = 0, 1, 0.0, 0.0, 3
+
+    def paso(self, dt):
+        if self.fin:
+            e = self.s - self.fin
+            self.luz = [[v * math.exp(-e * 3) for v in (BLANCO if e < .1 else self.c(2))]] * N
+            self.luz = [list(x) for x in self.luz]
+            if e > 1.2:
+                self.partir()
+                self.sig = self.s
+            return
+        if self.s > self.sig:
+            self.sig = self.s + max(.1, .3 - .035 * self.largo)
+            self.x = (self.x + 1) % 6
+            if self.x == self.comida:
+                self.largo += 1
+                libres = [k for k in range(N) if (self.x - k) % 6 >= self.largo]
+                if not libres:
+                    self.fin = self.s
+                    return
+                self.comida = self.r.choice(libres)
+        for k in range(N):
+            d = (self.x - k) % 6
+            if d < self.largo:
+                self.luz[k] = [v * (1 - .65 * d / max(1, self.largo)) for v in _mez(self.c(0), BLANCO, .35 if d == 0 else 0)]
+            else:
+                self.luz[k] = [v * (.5 + .5 * math.sin(self.s * 9)) for v in self.c(1)] if k == self.comida else [0.0, 0.0, 0.0]
+
+
+class V_Ruleta(_Vivo):                 # gira rapidísimo, frena, y el foco ganador celebra
+    def partir(self):
+        self.x, self.v, self.n, self.gana = 0.0, self.r.uniform(17, 23), getattr(self, "n", -1) + 1, 0.0
+
+    def paso(self, dt):
+        self.decae(dt, .11)
+        if self.gana:
+            e, k = self.s - self.gana, round(self.x) % 6
+            for j in range(N):
+                self.luz[j] = [v * .12 for v in self.c(self.n + 1)]
+            self.luz[k] = _mez(self.c(self.n), BLANCO, .5 + .5 * math.sin(e * 13))
+            if e > 1.1:
+                q = int((e - 1.1) / .13)
+                for j in range(N):
+                    if _aro(j, k) <= q:
+                        self.luz[j] = list(self.c(self.n))
+            if e > 2.8:
+                self.partir()
+            return
+        self.v *= math.exp(-dt * .62)
+        self.x = (self.x + self.v * dt) % 6
+        if self.v < .75:
+            self.gana = self.s
+        self.luz[round(self.x) % 6] = list(map(float, _mez(self.c(self.n), BLANCO, .3)))
+
+
+class V_Fuegos(_Vivo):                 # sube un cohete por un lado, revienta al fondo y caen las brasas
+    def partir(self):
+        self.t0, self.lado, self.n = self.s, self.r.random() < .5, getattr(self, "n", -1) + 1
+
+    def paso(self, dt):
+        e, orden = self.s - self.t0, (0, 1, 2, 3, 4, 5) if self.lado else (5, 4, 3, 2, 1, 0)
+        self.decae(dt, .16 if e < .75 else .55)
+        if e < .75:
+            self.luz[orden[min(2, int(e / .25))]] = [255.0, 150.0, 60.0]
+        elif e < .83:
+            self.luz[orden[2]] = self.luz[orden[3]] = [255.0, 255.0, 255.0]
+        elif e < 1.25:
+            for j in range(N):
+                if abs(j - 2.5) < (e - .8) * 8 and not getattr(self, "q%d" % j, 0) == self.n + 1:
+                    setattr(self, "q%d" % j, self.n + 1)
+                    self.luz[j] = list(map(float, self.c(self.n + (j % 2))))
+        elif self.r.random() < dt * 9 * max(0, 2.6 - e):
+            self.luz[self.r.randrange(N)] = [v * .8 for v in _mez(self.c(self.n), (255, 220, 150), .5)]
+        if e > 2.9 + self.r.random():
+            self.partir()
+
+
+class V_Contagio(_Vivo):               # un color se contagia de foco en foco hasta tomarse el riel; después aparece otro
+    def partir(self):
+        self.de, self.n, self.prox, self.brote = [0] * N, 1, .5, [-9.0] * N
+        self.foco = {self.r.randrange(N)}
+
+    def paso(self, dt):
+        if self.s > self.prox:
+            if len(self.foco) == N:
+                self.n, self.foco = self.n + 1, set()
+            orilla = [k for k in range(N) if k not in self.foco and (not self.foco or (k + 1) % 6 in self.foco or (k - 1) % 6 in self.foco)]
+            k = self.r.choice(orilla)
+            self.foco.add(k)
+            self.de[k], self.brote[k] = self.n, self.s
+            self.prox = self.s + (1.1 if len(self.foco) == N else self.r.uniform(.1, .42))
+        for k in range(N):
+            e = self.s - self.brote[k]
+            self.luz[k] = _mez([v * .8 for v in self.c(self.de[k])], BLANCO, .9 * math.exp(-e / .1))
+
+
+class V_Domino(_Vivo):                 # caen las fichas una tras otra, cada vez más rápido, y se paran de a una
+    def partir(self):
+        self.n = getattr(self, "n", -1) + 1
+        self.t0 = self.s
+
+    def paso(self, dt):
+        e, cae = self.s - self.t0, [.5, 1.0, 1.36, 1.62, 1.8, 1.93]
+        for k in range(N):
+            if e < cae[k]:
+                self.luz[k] = list(map(float, self.c(self.n)))
+            elif e < 2.5 + (5 - k) * .2:
+                q = e - cae[k]
+                self.luz[k] = _mez([v * .07 for v in self.c(self.n + 1)], BLANCO, math.exp(-q / .13))
+            else:
+                self.luz[k] = _mez(self.luz[k], self.c(self.n + 1), dt * 14)
+        if e > 4.0:
+            self.partir()
+
+
+class V_Carrera(_Vivo):                # dos corredores dan vueltas; se pasan, y el que gana pinta la meta
+    def partir(self):
+        self.x, self.v = [0.0, 0.0], [5.0, 5.0]
+        self.gana, self.meta = None, self.r.randrange(3, 6) * 6
+
+    def paso(self, dt):
+        self.decae(dt, .09)
+        if self.gana is not None:
+            e = self.s - self.tg
+            for k in range(N):
+                self.luz[k] = [v * (.55 + .45 * math.sin(e * 9 - k * 1.05)) for v in self.c(self.gana)]
+            if e > 1.9:
+                self.partir()
+            return
+        for a in (0, 1):
+            self.v[a] += (self.r.uniform(3.5, 9.5) - self.v[a]) * dt * 2.2
+            self.x[a] += self.v[a] * dt
+            k = int(self.x[a]) % 6
+            self.luz[k] = [max(p, q) for p, q in zip(self.luz[k], self.c(a))]
+            if self.x[a] > self.meta:
+                self.gana, self.tg = a, self.s
+
+
+class V_Batalla(_Vivo):                # dos ejércitos se empujan; hay chispas donde chocan, y uno gana
+    def partir(self):
+        self.f, self.v, self.gana = 2.5, 0.0, None
+
+    def paso(self, dt):
+        if self.gana is not None:
+            e = self.s - self.tg
+            for k in range(N):
+                self.luz[k] = _mez(self.c(self.gana), BLANCO, .55 * max(0, math.sin(e * 7 - k)))
+            if e > 1.8:
+                self.partir()
+            return
+        self.v += self.r.uniform(-1, 1) * dt * 26 - self.v * dt * 1.2
+        self.f += self.v * dt
+        if self.f < -.6 or self.f > 5.6:
+            self.gana, self.tg = (1 if self.f < 0 else 0), self.s
+        for k in range(N):
+            d = k - self.f
+            self.luz[k] = [v * .85 for v in self.c(0 if d < 0 else 1)]
+            if abs(d) < .75 and self.r.random() < .35:
+                self.luz[k] = [255.0, 255.0, 255.0] if self.r.random() < .5 else list(map(float, self.c(2)))
+
+
+class V_Palomitas(_Vivo):              # salta una, después otra… hasta que saltan todas, y se calma
+    def paso(self, dt):
+        self.decae(dt, .2)
+        fase = self.s % 11
+        ritmo = .8 + 15 * max(0, math.sin(min(1, fase / 9) * math.pi)) ** 3
+        if self.r.random() < dt * ritmo:
+            self.luz[self.r.randrange(N)] = list(map(float, _mez(self.c(self.r.randrange(len(self.pal))), BLANCO, .2)))
+        self.luz = [[max(v, b * .05) for v, b in zip(x, self.c(0))] for x in self.luz]
+
+
+class V_Cortocircuito(_Vivo):          # un foco falla, saltan chispas, se corta todo y vuelve de a uno
+    def partir(self):
+        self.t0, self.malo, self.parp, self.n = self.s, self.r.randrange(N), 1.0, getattr(self, "n", -1) + 1
+
+    def paso(self, dt):
+        e = self.s - self.t0
+        for k in range(N):
+            self.luz[k] = _mez(self.luz[k], self.c(self.n + k % 2), dt * 10) if e < 4.2 else self.luz[k]
+        if 1.2 < e < 3.4:
+            if self.r.random() < dt * 14:
+                self.parp = self.r.choice((0.05, .3, 1, 1.0))
+            self.luz[self.malo] = [v * self.parp for v in self.c(self.n + self.malo % 2)]
+        elif 3.4 <= e < 4.2:
+            for m, k in enumerate((self.malo, (self.malo + 1) % 6, (self.malo - 1) % 6, (self.malo + 2) % 6, (self.malo - 2) % 6, (self.malo + 3) % 6)):
+                q = e - 3.4 - m * .1
+                if q > 0:
+                    self.luz[k] = [v * math.exp(-q / .09) for v in (190, 220, 255)]
+        elif e >= 4.2:
+            for m, k in enumerate((1, 4, 0, 3, 5, 2)):
+                q = e - 5.0 - m * .22
+                self.luz[k] = [0.0] * 3 if q < 0 else _mez(BLANCO, self.c(self.n + 1 + k % 2), q / .25)
+            if e > 6.8:
+                self.partir()
+
+
+class V_Pinball(_Vivo):                # la bola rebota como loca entre los focos y cada tanto hace premio
+    def partir(self):
+        self.k, self.sig, self.n, self.premio = 0, 0.0, 0, -9.0
+
+    def paso(self, dt):
+        self.decae(dt, .2)
+        e = self.s - self.premio
+        if 0 <= e < 1.5:
+            k = int(e / .085)
+            self.luz[k % 6] = list(map(float, self.c(k // 6)))
+            self.luz[(k + 3) % 6] = [255.0, 255.0, 255.0]
+            return
+        if self.s > self.sig:
+            self.n += 1
+            self.k = self.r.choice([j for j in range(N) if j != self.k])
+            self.luz[self.k] = list(map(float, self.c(self.n)))
+            self.sig = self.s + self.r.choice((.1, .13, .17, .3, .42))
+            if self.n % 22 == 0:
+                self.premio = self.s + .25
+
+
+class V_PingPong(_Vivo):               # peloteo entre la 1 y la 6, cada vez más rápido, hasta que uno la pierde
+    def partir(self):
+        self.x, self.d, self.v, self.punto, self.n = 0.0, 1, 5.0, None, 0
+
+    def paso(self, dt):
+        self.decae(dt, .1)
+        if self.punto is not None:
+            e, lado = self.s - self.tp, (3, 4, 5) if self.punto else (0, 1, 2)
+            for k in lado:
+                self.luz[k] = [v * (.5 + .5 * math.cos(e * 16)) for v in self.c(1 if self.punto else 0)]
+            if e > 1.3:
+                self.partir()
+            return
+        self.x += self.d * self.v * dt
+        if not 0 <= self.x <= 5:
+            self.n += 1
+            if self.n > 6 and self.r.random() < .22:
+                self.punto, self.tp = self.x < 0, self.s
+                return
+            self.x, self.d, self.v = max(0, min(5, self.x)), -self.d, min(15, self.v * 1.13)
+        self.luz[0] = [max(a, b * .4) for a, b in zip(self.luz[0], self.c(0))]
+        self.luz[5] = [max(a, b * .4) for a, b in zip(self.luz[5], self.c(1))]
+        self.luz[round(self.x)] = [255.0, 255.0, 255.0]
+
+
+class V_Caleidoscopio(_Vivo):          # dibujos con simetría que se van transformando
+    def partir(self):
+        self.a, self.sig, self.modo = [self.c(0)] * N, 0.0, 0
+
+    def paso(self, dt):
+        if self.s > self.sig:
+            self.sig = self.s + .62
+            self.modo = self.r.randrange(4)
+            x = [self.c(self.r.randrange(len(self.pal))) if self.r.random() < .82 else NEGRO for _ in range(3)]
+            self.a = {0: [x[0], x[1], x[2], x[2], x[1], x[0]], 1: x + x, 2: [x[0], x[1]] * 3, 3: [x[0], x[0], x[1], x[1], x[2], x[2]]}[self.modo]
+        for k in range(N):
+            self.luz[k] = _mez(self.luz[k], self.a[k], dt * 11)
+
+
+class V_Carrusel(_Vivo):               # toda la paleta gira, acelera hasta marearse y se devuelve
+    def partir(self):
+        self.x = 0.0
+
+    def paso(self, dt):
+        self.x += 8.5 * math.sin(self.s * .48) ** 3 * dt + .4 * dt
+        n = len(self.pal)
+        for k in range(N):
+            q = (k / 6 * n + self.x * n / 6) % n
+            self.luz[k] = _mez(self.c(int(q)), self.c(int(q) + 1), (q % 1 - .6) / .4)
+
+
+class V_Choque(_Vivo):                 # una ola sale de la 1 y otra de la 6; chocan al fondo y salpican
+    def partir(self):
+        self.t0, self.n = self.s, getattr(self, "n", -1) + 1
+
+    def paso(self, dt):
+        e = self.s - self.t0
+        self.decae(dt, .24)
+        if e < 1.0:
+            x = (e / 1.0) ** 1.7 * 2.6
+            for k in (0, 1, 2):
+                f = math.exp(-((k - x) / .5) ** 2)
+                for j, col in ((k, self.c(self.n)), (5 - k, self.c(self.n + 1))):
+                    self.luz[j] = [max(a, b * f) for a, b in zip(self.luz[j], col)]
+        elif e < 1.08:
+            self.luz[2] = self.luz[3] = [255.0] * 3
+        elif e < 1.7:
+            x = 2 - (e - 1.08) / .62 * 2.6
+            for k in (0, 1, 2):
+                f = .9 * math.exp(-((k - x) / .5) ** 2)
+                mix = self.c(self.n + 2)
+                for j in (k, 5 - k):
+                    self.luz[j] = [max(a, b * f) for a, b in zip(self.luz[j], mix)]
+        if e > 2.2:
+            self.partir()
+
+
+_E = lambda *x: [tuple(int(h[j:j + 2], 16) for j in (0, 2, 4)) for h in x]
+CUENTOS = [   # clave, nombre, descripción, tranquilo o loco, clase, paleta, intensidad
+    ("lava", "Lámpara de lava", "Tres gotas que suben, se juntan y se separan", "Tranquilas", V_Lava, _E("5a00ff", "ff2a00", "ff0090", "ffa000"), 80),
+    ("agua", "Piscina de noche", "Los reflejos del agua moviéndose en el techo", "Tranquilas", V_Agua, _E("0030ff", "00c8ff", "00ffc0"), 80),
+    ("pendulos", "Seis péndulos", "Parten juntos, se desordenan y cada tanto vuelven a calzar", "Tranquilas", V_Pendulos, _E("ff0050", "00a0ff"), 80),
+    ("planetas", "Planetas", "Tres luces en órbita que mezclan sus colores al cruzarse", "Tranquilas", V_Planetas, _E("ff2000", "0040ff", "00ff60"), 85),
+    ("luciernagas", "Luciérnagas", "Se prenden de a una en lo oscuro y a veces se contestan", "Tranquilas", V_Luciernagas, _E("001a80", "c8ff00", "ffd000", "60ff40", "ffa000"), 85),
+    ("fogata", "Fogata", "Llamas con ráfagas de viento", "Tranquilas", V_Fogata, _E("a00000", "ff2800", "ff7800", "ffc040"), 80),
+    ("tormenta", "Tormenta lejana", "Nubes moradas y, de repente, un rayo", "Tranquilas", V_Tormenta, _E("1800a0", "7000d0", "a0d0ff"), 85),
+    ("tinta", "Gota de tinta", "Cae un color en un foco y se va corriendo a los demás", "Tranquilas", V_Tinta, _E("0028ff", "ff0060", "ffb000", "00d8a0", "a000ff", "ff3c00"), 85),
+    ("eclipse", "Eclipse", "Una sombra da la vuelta, con un borde de luz", "Tranquilas", V_Eclipse, _E("ff3000", "ff0080", "ffd080"), 80),
+    ("orilla", "La orilla", "Un color entra, el otro se retira, y queda la espuma", "Tranquilas", V_Marea, _E("0070ff", "ff8000", "a0fff0"), 80),
+    ("pelota", "Pelota que rebota", "Cae, rebota cada vez menos y la vuelven a lanzar", "Locas", V_Pelota, _E("ff0060", "00d0ff", "ffc000", "40ff00", "a000ff"), 100),
+    ("billar", "Billar", "Tres bolas que chocan y se pegan entre ellas", "Locas", V_Billar, _E("ff1800", "0060ff", "ffc800"), 100),
+    ("culebra", "La culebra", "Come, crece, y cuando ocupa todo el riel revienta", "Locas", V_Culebra, _E("20ff00", "ff0030", "ffe000"), 95),
+    ("ruleta", "Ruleta", "Gira, frena, y el foco que gana celebra", "Locas", V_Ruleta, _E("ff0028", "ffc000", "00b0ff", "ff00c0", "30ff40"), 100),
+    ("fuegos", "Fuegos artificiales", "Sube el cohete, revienta al fondo y caen las brasas", "Locas", V_Fuegos, _E("ff0050", "ffb000", "00c0ff", "b000ff", "30ff60"), 100),
+    ("contagio", "Contagio", "Un color se pega de foco en foco hasta tomarse todo", "Locas", V_Contagio, _E("ff0000", "0050ff", "ff9000", "c000ff", "00ff70"), 90),
+    ("domino", "Dominó", "Caen una tras otra, cada vez más rápido", "Locas", V_Domino, _E("ff4800", "3000ff", "ff0090", "00c8b0"), 95),
+    ("carrera", "Carrera", "Rojo contra azul dando vueltas: nunca sabes quién gana", "Locas", V_Carrera, _E("ff0020", "0070ff"), 100),
+    ("batalla", "Batalla", "Dos colores se empujan y saltan chispas donde chocan", "Locas", V_Batalla, _E("ff1000", "0040ff", "ffc000"), 95),
+    ("palomitas", "Palomitas", "Salta una, después otra, hasta que saltan todas", "Locas", V_Palomitas, _E("ff9000", "ffe060", "ff3000", "ffffff"), 100),
+    ("corto", "Cortocircuito", "Un foco falla, se corta todo y vuelve de a uno", "Locas", V_Cortocircuito, _E("ff5000", "ff0080", "00b0ff", "7000ff"), 90),
+    ("pinball", "Pinball", "La bola rebota como loca y cada tanto saca premio", "Locas", V_Pinball, _E("ff00a0", "00e0ff", "ffe000", "ff4000"), 100),
+    ("pingpong", "Peloteo", "La 1 contra la 6, más rápido cada vez, hasta que alguien pierde", "Locas", V_PingPong, _E("ff3000", "0090ff"), 100),
+    ("caleido", "Caleidoscopio", "Dibujos con simetría que se van transformando", "Locas", V_Caleidoscopio, _E("ff0070", "ffa000", "00c8ff", "7000ff", "00ff80"), 95),
+    ("carrusel", "Carrusel", "Los colores giran, se aceleran hasta marearse y se devuelven", "Locas", V_Carrusel, _E("ff0000", "ffb000", "00ff60", "0060ff", "d000ff"), 95),
+    ("choque", "Olas que chocan", "Una sale de la 1, otra de la 6, y salpican al fondo", "Locas", V_Choque, _E("00a0ff", "ff0080", "ffc000", "8000ff"), 100),
+]
+SUB_VIVOS = {"Tranquilas": "Se mueven solas, sin apuro", "Locas": "Cada una cuenta algo distinto"}
+CLASE_VIVA = {}
+for _clave, _nom, _desc, _grupo, _cls, _pal, _bri in CUENTOS:
+    EFECTOS["viv_" + _clave] = (_nom, "", _grupo, _desc, _pal, _cls(_pal), 0.06 if _grupo == "Tranquilas" else 0.04, False)
+    AJUSTE_REC["viv_" + _clave] = (100, _bri)
+    CLASE_VIVA[_nom] = _cls
+MOVS_MIO += list(CLASE_VIVA)
+
+
+# ---------- Pintar (cada foco del color que tú quieras) y Tocar (los focos responden al dedo) ----------
+ARCHIVO_PINTURA = os.path.join(AQUI, "pintura.json")
+PINTURA = [list(c) for c in ((255, 0, 0), (0, 0, 255), (255, 0, 0), (0, 0, 255), (255, 0, 0), (0, 0, 255))]
+TOQUES = [[NEGRO, 0.0] for _ in range(N)]
+
+
+def poner_pintura(cols):
+    if len(cols) == N:
+        PINTURA[:] = [[int(max(0, min(255, v))) for v in c] for c in cols]
+
+
+def tocar(k, col):
+    if 0 <= k < N:
+        TOQUES[k] = [tuple(int(max(0, min(255, v))) for v in col), time.time()]
+
+
+def e_tocar(i, t):
+    col, t0 = TOQUES[k_(i)]
+    e = time.time() - t0
+    return tuple(int(v) for v in _mez([v * max(0.0, 1 - e / 1.5) ** 1.8 for v in col], BLANCO, .35 * max(0.0, 1 - e / .09)))
+
+
+EFECTOS["pintar"] = ("Pintada por ti", "", "Creado por ti", "Cada foco con el color que le pusiste", [(255, 0, 0), (0, 0, 255)], lambda i, t: tuple(PINTURA[k_(i)]), 0.1, False)
+EFECTOS["tocar"] = ("Tocando", "", "Creado por ti", "Los focos responden a tus dedos", [(255, 0, 120), (0, 200, 255)], e_tocar, 0.03, False)
+
+
 def ajuste_recomendado(k):
     """(velocidad, brillo) con que parte cada efecto."""
     return AJUSTE_REC.get(k, (100, 100))
@@ -3479,6 +4076,44 @@ async def vigilar_modo():
         await asyncio.sleep(0.15)
 
 
+PUERTO_ORDENES, PUERTO_VIVO = 8092, 8091
+
+
+class _Ordenes(asyncio.DatagramProtocol):
+    def datagram_received(self, datos, _):
+        import json
+        try:
+            d = json.loads(datos)
+            if "pintar" in d:
+                poner_pintura(d["pintar"])
+            if "tocar" in d:
+                tocar(int(d["tocar"][0]), d["tocar"][1])
+        except Exception:
+            pass
+
+
+async def canal():
+    """Órdenes rápidas de la página, y 15 veces por segundo le cuenta los colores para que los dibuje."""
+    import json, socket
+    try:
+        poner_pintura(json.load(open(ARCHIVO_PINTURA)))
+    except Exception:
+        pass
+    await asyncio.get_running_loop().create_datagram_endpoint(_Ordenes, local_addr=("127.0.0.1", PUERTO_ORDENES))
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    while True:
+        await asyncio.sleep(1 / 15)
+        modo = ESTADO["modo"]
+        if modo not in EFECTOS:
+            continue
+        try:
+            t, fn = tiempo_efecto(), EFECTOS[modo][5]
+            cols = [[int(v) for v in (NEGRO if LUCES and LUCES[k].ajena else escala(fn(k, t), ESTADO["brillo"]))] for k in range(N)]
+            s.sendto(json.dumps(cols).encode(), ("127.0.0.1", PUERTO_VIVO))
+        except Exception:
+            pass
+
+
 MIC = {"usa": None, "pedido": None}     # usa: "mac" / "iphone" (el que está sonando)   pedido: lo último que pidió la página
 
 
@@ -3586,7 +4221,7 @@ async def reporte_mic():
 async def main():
     luces = [Luz(n, d, i) for i, (n, d) in enumerate(CIRCULO)] + [Luz(TELE[0], TELE[1], TV)]
     LUCES[:] = luces
-    await asyncio.gather(vigilar_modo(), cuidar_mic(), reporte_mic(), *(cuidar(l) for l in luces))
+    await asyncio.gather(canal(), vigilar_modo(), cuidar_mic(), reporte_mic(), *(cuidar(l) for l in luces))
 
 
 if __name__ == "__main__":

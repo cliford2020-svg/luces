@@ -3,35 +3,47 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Dormitorio">
-<meta name="theme-color" content="#2b2927">
+<meta name="theme-color" content="#15111c">
 <title>Dormitorio Dany</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="estilo.css?v=14">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Syne:wght@700;800&display=swap">
+<link rel="stylesheet" href="estilo.css?v=15">
 </head><body>
 <header id="sala">
-  <div class="arriba"><h1>Dormitorio Dany</h1><div><button id="bAuto">Al azar</button><button id="bTemp">Timer</button></div></div>
-  <div id="pared"><canvas id="foto" width="150" height="84" aria-hidden="true"></canvas></div>
-  <h2 id="ahora" aria-live="polite">Luces apagadas</h2>
-  <p id="detalle"></p>
-  <div id="modos"></div>
+  <canvas id="foto" aria-hidden="true"></canvas>
+  <div id="dedos"></div>
+  <div class="arriba"><span>Dormitorio Dany</span><button id="bTemp">Timer</button></div>
+  <div class="titular">
+    <h1 id="ahora" aria-live="polite">Luces apagadas</h1>
+    <p id="detalle"></p>
+    <div id="modos"></div>
+  </div>
 </header>
 <main>
   <div id="aviso" role="alert" hidden></div>
   <div id="conexion" hidden><div id="focos"></div><button id="bConectar">Conectar</button></div>
   <p id="cargando" hidden>Preparando las luces. La primera vez demora un poquito.</p>
+  <div id="juegos">
+    <button id="jInventar">Inventa una</button>
+    <button id="jPintar" aria-pressed="false">Pintar</button>
+    <button id="jTocar" aria-pressed="false">Tocar</button>
+  </div>
+  <div id="panel" hidden></div>
   <nav id="pestanas" aria-label="Tipos de luz"></nav>
   <div id="lista"></div>
   <div id="oreja" hidden><h3>Escuchar con</h3><div class="dos"><button data-o="mac">Mac</button><button data-o="iphone">iPhone</button></div><p id="orejaTxt" aria-live="polite"></p></div>
   <section id="crear" hidden>
-    <h2>Crea la tuya</h2><p class="sub">Elige hasta 6 colores, en orden, y si se quedan fijos o se mueven</p>
+    <h2>Ármala a mano</h2><p class="sub">Hasta 6 colores, en orden, y cómo se mueven</p>
     <h3>Colores</h3><div id="paleta"></div>
     <h3>Los tuyos <span id="nsel"></span></h3><div id="elegidos"></div>
     <h3>Movimiento</h3><div id="movs"></div>
     <button id="prenderMio">Prender</button>
   </section>
-  <label id="buscador"><span>Buscar en todas</span>
-    <input id="buscar" type="search" placeholder="leer, ámbar, Bora Bora" autocomplete="off" enterkeyhint="search"></label>
+  <div id="pie">
+    <label for="buscar">Buscar entre todas, también las escondidas</label>
+    <input id="buscar" type="search" placeholder="rojo, Bora Bora, triángulos" autocomplete="off" enterkeyhint="search">
+    <button id="bAuto">Que vaya cambiando solo</button>
+  </div>
 </main>
 <footer id="dock">
   <div class="sl" id="filaVel" hidden><label for="velocidad">Velocidad</label><input type="range" id="velocidad" min="20" max="300" step="5"><output id="vv"></output><button id="bQuieto">Detener</button></div>
@@ -39,5 +51,5 @@
   <button id="bReset" hidden>Volver a lo sugerido</button>
 </footer>
 <div id="hoja" hidden><div class="caja" role="dialog" aria-modal="true" aria-labelledby="hT"><h2 id="hT"></h2><p class="sub" id="hP"></p><div id="hO"></div><button id="hC">Cerrar</button></div></div>
-<script src="ui.js?v=14"></script><script src="motor.js?v=14"></script><script>arrancar()</script>
+<script src="ui.js?v=15"></script><script src="motor.js?v=15"></script><script>arrancar()</script>
 </body></html>
