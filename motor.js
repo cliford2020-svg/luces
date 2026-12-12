@@ -241,7 +241,7 @@ async function apagarTodo() {
 function avisar() {
   let mic = null;
   if (ACT && D.efectos[ACT][5]) mic = !audio ? 'Micrófono apagado' : audio.ctx.state !== 'running' ? 'Micrófono pausado: toca el efecto otra vez'
-    : !DJ || DJ.volumen < 0.03 ? 'No escucho música' : 'Micrófono al ' + Math.round(DJ.volumen * 100) + '%';
+    : null;
   onEstado({ actual: ACT, auto: AUTO, temp: FIN_TEMP ? Math.max(1, Math.round((FIN_TEMP - Date.now()) / 1000)) : 0,
     dj: DJ, mic, brillo: BRILLO, velocidad: VEL, quieto: QUIETO, mio: MIO });
 }
@@ -284,6 +284,10 @@ const Motor = {
     try { await cargarMotor(); } catch (e) { $('cargando').textContent = 'No se pudo cargar el motor de efectos. Revisa tu internet y recarga la página. (' + e + ')'; }
   },
   prender(k) { AUTO = null; encender(k); avisar(); },
+  vivo() {                               // lo que están haciendo las luces en este instante, para dibujarlo
+    if (!PY || !ACT) return null;
+    const p = py.cuadro(ACT, tiempo(), BRILLO / 100), v = p.toJs(); p.destroy(); return v;
+  },
   parar() { ACT = null; AUTO = null; avisar(); },
   ajustar(que, v) {
     if (que === 'velocidad') { rebase(); VEL = v; } else BRILLO = v;

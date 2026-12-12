@@ -131,10 +131,20 @@ class Oido:
                         [(np.roll((men - men.mean()) / men.std(), k), -1) for k in range(12)]
         self.bajo_lento = 0.0
         self.agudo_lento = 0.0
-        self.env = np.zeros(384)      # "golpes" de los últimos ~9 s, para encontrar el tempo
-        self.env_t = np.zeros(384)
-        self.env_b = np.zeros(384)    # lo mismo pero solo el bombo, para saber dónde cae el beat
-        self.esp_ant = None
+        # 7 zonas del sonido (grave -> agudo): de cada una se guardan los "golpes" de los últimos ~12 s
+        self.zonas = [(1, 3), (3, 6), (6, 12), (12, 24), (24, 48), (48, 96), (96, 186)]
+        self.z_med = np.full(7, 1e-6)
+        self.z_ant = np.zeros(7)
+        self.env = np.zeros((512, 7))
+        self.env_t = np.zeros(512)
+        self.z_sirve = np.ones(7) / 7   # qué zonas están marcando el ritmo en esta canción
+        self.otra_fase = 0
+        self.candidato = [0.0, 0]       # otro tempo que está pidiendo entrar, y cuántas veces seguidas
+        # golpes sueltos: bombo, caja (o palmas) y platillos
+        self.umbral = {c: [0.3, 0.1] for c in ("bombo", "caja", "plat")}
+        self.cuenta = {"bombo": 0, "caja": 0, "plat": 0}
+        self.t_de = {"bombo": 0.0, "caja": 0.0, "plat": 0.0}
+        self.bajo_corto = self.bajo_base = 0.0
         self.P = 0.0                  # duración del beat (s)
         self.e_ant, self.e_med, self.golpeado = 0.0, 1e-4, 0.3   # qué tan "golpeada" es la música (0 suave, 1 muy pegada)
         self.b_ant, self.b_med = 0.0, 1e-4
@@ -173,25 +183,33 @@ class Oido:
         nb = max(0.0, min(1.0, (b - self.b_piso) / max(1e-6, self.b_pico - self.b_piso)))
         self.bajo = max(nb, self.bajo * 0.82)
         ahora = time.time()
-        if b > 1.5 * self.b_prom and nb > 0.4 and ahora - self.t_golpe > 0.2:
-            self.golpes += 1
-            self.t_golpe = ahora
-            self.historia = (self.historia + [ahora])[-10:]
-            self.golpes_largos = (self.golpes_largos + [ahora])[-32:]
-            if self.P:
-                n_b = self.beat_n + (1 if abs(ahora - self.t_prox) < abs(ahora - self.t_ult) else 0)
-                self.acentos[n_b % 4] = 0.9 * self.acentos[n_b % 4] + 0.1 * nb
-        self.b_prom = 0.9 * self.b_prom + 0.1 * b
-        le = np.log1p(espectro[1:186] * 20)
-        salto = le - self.esp_ant if self.esp_ant is not None else le * 0
-        self.esp_ant = le
-        salto = np.maximum(0, salto)
-        self.env = np.roll(self.env, -1)
+        # cada zona se mide contra su propio promedio: así da lo mismo si la música llega fuerte o bajita
+        z = np.array([float((espectro[p:q] ** 2).sum()) for p, q in self.zonas])
+        self.z_med = np.where(self.n_cb < 40, 0.8 * self.z_med + 0.2 * z, 0.99 * self.z_med + 0.01 * z) + 1e-12
+        zl = np.log1p(3 * z / self.z_med)
+        salto = np.maximum(0, zl - self.z_ant) if self.n_cb else zl * 0
+        self.z_ant = 0.35 * self.z_ant + 0.65 * zl
+        self.env = np.roll(self.env, -1, axis=0)
         self.env_t = np.roll(self.env_t, -1)
-        self.env[-1] = 2.0 * salto[:7].mean() + salto[7:].mean()
+        self.env[-1] = salto
         self.env_t[-1] = ahora
-        self.env_b = np.roll(self.env_b, -1)
-        self.env_b[-1] = max(0.0, b - self.b_ant)
+        for cual, v, pausa in (("bombo", salto[:3].mean() + 0.4 * salto[3:].mean(), 0.2), ("caja", salto[3:6].mean(), 0.2), ("plat", salto[5:].mean(), 0.09)):
+            m, d = self.umbral[cual]
+            if v > m + 2.6 * d and v > 0.45 and n > 0.04 and ahora - self.t_de[cual] > pausa:
+                self.cuenta[cual] += 1
+                self.t_de[cual] = ahora
+                if cual == "bombo":
+                    self.golpes += 1
+                    self.t_golpe = ahora
+                    self.historia = (self.historia + [ahora])[-10:]
+                    self.golpes_largos = (self.golpes_largos + [ahora])[-32:]
+                    if self.P:
+                        n_b = self.beat_n + (1 if abs(ahora - self.t_prox) < abs(ahora - self.t_ult) else 0)
+                        self.acentos[n_b % 4] = 0.9 * self.acentos[n_b % 4] + 0.1 * min(1.0, v)
+            v = min(v, m + 4 * d)
+            self.umbral[cual] = [m + 0.015 * (v - m), d + 0.015 * (abs(v - m) * 1.25 - d)]
+        self.bajo_corto += 0.02 * (nb - self.bajo_corto)      # ~1 s y ~20 s: para saber si la canción soltó el bajo
+        self.bajo_base += 0.0012 * (nb - self.bajo_base)
         if self.n_cb % 20 == 0 and self.n_cb > 200:
             self._buscar_tempo(ahora)
         self._avanzar_beats(ahora)
@@ -236,48 +254,72 @@ class Oido:
             self.t_drop = ahora
 
     def _buscar_tempo(self, ahora):
-        """Compara los últimos ~9 s consigo mismos: el tempo es la distancia a la que todo se repite."""
+        """Compara los últimos ~12 s consigo mismos: el tempo es la distancia a la que todo se repite.
+        Cada zona vota según qué tan clarito repite, así sirve aunque el micrófono casi no escuche los bajos."""
         np = self.np
         ok = self.env_t > 0
-        x = self.env[ok]
-        n = len(x)
+        X = self.env[ok]
+        n = len(X)
         dt = (self.env_t[-1] - self.env_t[ok][0]) / max(1, n - 1)
         if n < 190 or not 0.005 < dt < 0.1:
             return
-        x = x - np.convolve(x, np.ones(17) / 17, "same")   # saca el fondo parejo
-        x = np.maximum(0, x)
-        x = np.convolve(x, [0.25, 0.5, 0.25], "same")
-        y = x - x.mean()
-        var = float((y * y).mean())
-        if var < 1e-9:
-            self.confianza *= 0.8
-            return
-        F = np.fft.rfft(y, 2 * n)
-        ac = np.fft.irfft(F * np.conj(F))[:n] / (np.arange(n, 0, -1) * var)
+        ker, lado = np.ones(17) / 17, np.array([0.25, 0.5, 0.25])
+        Y = np.empty_like(X)
+        for c in range(7):
+            x = np.maximum(0, X[:, c] - np.convolve(X[:, c], ker, "same"))
+            Y[:, c] = np.convolve(np.minimum(x, np.percentile(x, 98) + 1e-9), lado, "same")
+        Z = Y - Y.mean(0)
+        var = (Z * Z).mean(0) + 1e-9
+        F = np.fft.rfft(Z, 2 * n, axis=0)
+        AC = np.fft.irfft(F * np.conj(F), axis=0)[:n] / (np.arange(n, 0, -1)[:, None] * var)
         Ps = 60.0 / np.arange(66, 176, 0.5)
         ej = np.arange(n)
-        punt = sum(w * np.interp(Ps * m / dt, ej, ac) for m, w in ((1, 0.5), (2, 0.3), (4, 0.2)))
+        V = np.array([sum(w * np.interp(Ps * m / dt, ej, AC[:, c]) for m, w in ((1, 0.4), (2, 0.3), (3, 0.1), (4, 0.2))) for c in range(7)])
         peso = np.exp(-0.5 * (np.log2(60.0 / Ps / 112) / 0.75) ** 2)
         if self.P:    # prefiere seguir con el tempo que ya tenía
             peso = peso * (1 + 0.25 * np.exp(-0.5 * ((Ps / self.P - 1) / 0.03) ** 2) * self.confianza)
+        sirve = np.maximum(0.02, V.max(1) - 0.06) ** 2
+        self.z_sirve = 0.7 * self.z_sirve + 0.3 * sirve / sirve.sum()
+        punt = self.z_sirve @ V
         j = int(np.argmax(punt * peso))
-        c = max(0.0, min(1.0, (float(punt[j]) - 0.12) / 0.3))
-        self.confianza += 0.25 * (c - self.confianza)
+        c = max(0.0, min(1.0, (float(punt[j]) - 0.14) / 0.2))
+        # se engancha rápido y se suelta lento: un pedazo sin batería no bota el ritmo
+        self.confianza += (0.3 if c > self.confianza else 0.06) * (c - self.confianza)
         P = float(Ps[j])
+        fino = P * np.linspace(0.988, 1.012, 49)       # afina el tempo mirando 4 y 8 beats más atrás
+        acz = AC @ self.z_sirve
+        P = float(fino[int(np.argmax(sum(np.interp(fino * m / dt, ej, acz) for m in ((4, 8) if 8.2 * P / dt < n * 0.8 else (2, 4)))))])
         igual = self.P and abs(P / self.P - 1) < 0.04
-        if not igual and self.P and c < self.confianza * 0.9:
-            return
+        if not igual and self.P:     # cambió la canción: tiene que insistir varias veces seguidas
+            self.candidato = [P, self.candidato[1] + 1] if abs(P / (self.candidato[0] or 1) - 1) < 0.04 else [P, 1]
+            if self.confianza > 0.35 and (self.candidato[1] < 5 or c < 0.3):
+                return
+        self.candidato = [0.0, 0]
         self.P = 0.7 * self.P + 0.3 * P if igual else P
-        # fase: en qué momento caen los golpes
+        # fase: en qué momento caen los golpes (mandan los graves; si no se escuchan, la caja)
         P = self.P
         fases = np.arange(0, P, dt / 2)
         pk = np.arange(int((n - 2) * dt / P))
-        xb = self.env_b[ok]
-        xb = np.minimum(xb, np.percentile(xb, 98) + 1e-9)
-        xb = np.convolve(xb, [0.25, 0.5, 0.25], "same")
-        x = xb / (xb.std() + 1e-9) + 0.15 * x / (x.std() + 1e-9)
-        suma = np.interp((n - 1) - (fases[:, None] + pk[None, :] * P) / dt, ej, x) @ (0.9 ** pk)
-        ult = ahora - float(fases[int(np.argmax(suma))])
+        w = np.sqrt(self.z_sirve) * np.array([1, 1, 0.8, 0.22, 0.12, 0.02, 0.01])
+        x = (Y / (Y.std(0) + 1e-9)) @ w
+        suma = np.interp((n - 1) - (fases[:, None] + pk[None, :] * P) / dt, ej, x) @ (0.94 ** pk)
+        # el golpecito que cae justo antes del beat (el "tumpa" del reggaetón) apoya al beat que viene, no le quita el puesto
+        suma = suma - suma.min()
+        suma = suma + 0.6 * np.interp((fases + P / 4) % P, fases, suma)
+        mejor = int(np.argmax(suma))
+        if igual and self.t_prox:      # se queda con el golpe que ya seguía, salvo que otro gane claro y varias veces
+            yo = (ahora - self.t_ult) % P
+            cerca = np.abs((fases - yo + P / 2) % P - P / 2) < 0.12 * P
+            mia = int(np.argmax(np.where(cerca, suma, -1e9)))
+            if mia != mejor and suma[mejor] > 1.2 * suma[mia]:
+                self.otra_fase += 1
+            else:
+                self.otra_fase = 0
+            if self.otra_fase < 6:
+                mejor = mia
+            else:
+                self.t_ult = ahora - float(fases[mejor])
+        ult = ahora - float(fases[mejor])
         if not igual or not self.t_prox:
             self.beat_n += 1
             self.t_ult, self.t_prox = ult, ult + P
@@ -358,6 +400,8 @@ class SinOido:  # por si el micrófono no está disponible
     golpes = 0
     t_drop = 0.0
     historia = []
+    bajo_corto = bajo_base = 0.0
+    cuenta = {"bombo": 0, "caja": 0, "plat": 0}
 
     def bpm(self):
         return 0
@@ -2720,9 +2764,11 @@ _PALS_PZ = [(_VI, _N, _TQ, _RS), (_AZ, _RS, _AM, _CE), (_R, _VI, _N, _MG), (_TQ,
 
 
 class _Show:
+    div, rapida = 2, 0.43      # tics por beat, y desde qué beat se considera "muy rápida"
+
     def __init__(self, rutina, pals=None, piso=0.34, cada=32):
         self.rutina, self.pals, self.piso, self.cada = rutina, pals, piso, cada
-        self.t, self.reloj = None, 0.0
+        self.t, self.reloj, self.oidos = None, 0.0, 0
         self._partir()
 
     def _partir(self):
@@ -2776,29 +2822,49 @@ class _Show:
         _vibra_actualizar(o)
         n, dg, P = o.pulso()
         seguro = o.confianza > 0.35
+        if dt <= 0:                                    # botón Quieto
+            return
+        vel = dt / max(real, 1e-3)
         if seguro:
-            self.P = P * 2 if P < 0.43 else P          # canciones muy rápidas: a la mitad, para que no maree
-        self.b += dt / self.P
-        if seguro and 0.95 < dt / max(real, 1e-3) < 1.05:   # se engancha de a poco al golpe de la canción
-            fase = dg / self.P if self.P == P else ((n % 2) * P + dg) / self.P
+            m = 2 if P < self.rapida else 1            # canciones muy rápidas: a la mitad, para que no maree
+            if vel < 0.75:                             # la velocidad va en mitades y dobles, así nunca se sale del ritmo
+                m *= 2
+            elif vel > 1.4:
+                m *= 0.5
+            self.P = P * m
+            self.b += real / self.P
+            fase = ((n % m) * P + dg) / self.P % 1.0 if m >= 1 else dg / self.P % 1.0
             err = (fase - self.b + 0.5) % 1.0 - 0.5
-            self.b = max(self.b - 0.01, self.b + err * min(0.25, real * 3))
+            self.b = max(self.b - 0.01, self.b + err * min(0.35, real * 5))
+        elif o.golpes and o.desde_golpe() < 2.5 and o.largo > 0.03:
+            # todavía no pilla el ritmo: espera cada golpe de verdad, no se mueve por su cuenta
+            if o.golpes != self.oidos:
+                self.b = max(self.b, math.floor(self.b) + 1.0) if self.b % 1 > 0.3 else self.b
+            else:
+                self.b = min(self.b + dt / self.P, math.floor(self.b) + 0.97)
+        else:
+            self.b += dt / self.P
+        self.oidos = o.golpes
         self.energia += ((o.vibra()[1] if o.largo > 0.05 else 0.25) - self.energia) * min(1.0, real * 0.7)
         if self.cola:
             listos = [f for f in self.cola if f[0] <= self.b]
             self.cola = [f for f in self.cola if f[0] > self.b]
             for _, f in sorted(listos, key=lambda x: x[0]):
                 f()
-        tic = int(self.b * 2)                          # dos tics por beat
+        tic = int(self.b * self.div)
         while self.tic < tic:
             self.tic += 1
-            if self.tic and self.tic % (self.cada * 2) == 0:
+            if self.tic and self.tic % (self.cada * self.div) == 0:
                 self.vuelta += 1
             if getattr(o, "t_drop", 0) > self.drop + 1 and ahora - o.t_drop < 1:   # la canción revienta: cruce de triángulos
                 self.drop = o.t_drop
                 for j in range(4):
                     self.golpe("135" if j % 2 else "246", self.c(j), 1.0, 0.8, en=j * 0.5)
             self.rutina(self, self.tic)
+        self.extra(o)
+
+    def extra(self, o):                                # para los que escuchan caja y platillos
+        pass
 
     def __call__(self, i, t):
         self._avanzar(t)
@@ -2964,6 +3030,165 @@ for _clave, _nom, _desc, _rut, _ps, _piso, _bri, _dib in _PIEZA:
     EFECTOS[_clave] = (_nom, "", "DJ para la pieza", _desc, _p4[:3], _Show(_rut, _ps, _piso), 0.06, True)
     COREO_DE[_clave] = [_dib, 0.6, 0.3, [list(c) for c in _p4]]
     AJUSTE_REC[_clave] = (100, _bri)
+
+
+# ======================================================================
+#  DJ EN VIVO: estilos de club, escritos como una batería (pasos por compás).
+#  Cada paso: focos + color (a b c d = colores, w = casi blanco); "/" junta grupos y "." es silencio.
+#  Todos hacen redoble cada 8 compases, crean tensión cuando la canción suelta el bajo y revientan cuando vuelve.
+# ======================================================================
+_PALS_CLUB = [(_MG, _CE, _VI, _N), (_R, _AZ, _MG, _AM), (_VI, _V, _MG, _CE), (_AZ, _N, _CE, _RS), (_R, _VI, _N, _CE), (_TQ, _MG, _AZ, _AM)]
+_PALS_ARCO = [(_R, _AM, _V, _CE, _AZ, _MG), (_MG, _AZ, _CE, _V, _AM, _R)]
+
+
+class _Club(_Show):
+    div, rapida = 4, 0.34
+
+    def __init__(self, compases, pals=_PALS_CLUB, piso=0.06, cola=1.0, brillos=False, caja=None):
+        self.compases = [c.split() for c in compases]
+        self.cola_pasos, self.brillos, self.con_caja, self.nombre = cola, brillos, caja, ""
+        super().__init__(type(self).tocar, pals, piso, cada=32)
+
+    def _partir(self):
+        super()._partir()
+        self.sin_bajo, self.oi = 0, {}
+
+    def escena(self, n):                               # qué compases tocan ahora (el DJ en vivo lo cambia)
+        return self
+
+    def tono(self, letra):
+        return entre(self.c(0), BLANCO, 0.75) if letra == "w" else self.c("abcdef".index(letra))
+
+    def tocar(self, n):
+        o, beat = OIDO, n // 4
+        if n % 4 == 0:
+            flojo = o.confianza > 0.35 and o.bajo_base > 0.06 and o.bajo_corto < 0.45 * o.bajo_base
+            if flojo:
+                self.sin_bajo += 1
+            else:
+                if self.sin_bajo >= 6:                 # volvió el bajo: revienta
+                    self.vuelta += 1
+                    self.golpe("123456", self.tono("w"), 1.0, 2.0)
+                    self.pintar("135", self.c(0), dura=0.2)
+                    self.pintar("246", self.c(1), dura=0.2)
+                    self.sin_bajo = 0
+                    return
+                self.sin_bajo = 0
+            if beat % 32 == 0:
+                self.pintar("135", self.c(0), dura=0.3)
+                self.pintar("246", self.c(1), dura=0.3)
+        if self.sin_bajo >= 4:                         # sin bajo: una luz da vueltas cada vez más rápido
+            paso = 4 if self.sin_bajo < 8 else 2 if self.sin_bajo < 16 else 1
+            if n % paso == 0:
+                k = n // paso
+                self.golpe(str(k % 6 + 1), self.c(k // 6), 1.0, paso * 0.75)
+            return
+        if n % 128 >= 124:                             # redoble antes de cambiar de frase
+            j = n % 128 - 124
+            self.golpe(("16", "25", "34", "25")[j], self.tono("w"), 1.0, 0.5)
+            return
+        e = self.escena(n)
+        comp = e.compases[n // 16 % len(e.compases)]
+        salto = 16 // len(comp)
+        if n % salto:
+            return
+        x = comp[n % 16 // salto]
+        if x != ".":
+            for g in x.split("/"):
+                self.golpe(g[:-1], self.tono(g[-1]), 1.0, e.cola_pasos)
+
+    def extra(self, o):
+        e = self.escena(None)
+        for que, si in (("plat", e.brillos), ("caja", e.con_caja)):
+            v = o.cuenta[que]
+            if v != self.oi.get(que, v) and si and o.largo > 0.04 and self.sin_bajo < 4:
+                if que == "caja":
+                    self.golpe(si[v % len(si)], self.c(3), 1.0, 0.9)
+                else:                                  # platillos: chispa en un foco que esté apagado
+                    libres = [k for k in range(N) if self.b - self.golpes[k][1] > 0.6 * self.golpes[k][3]]
+                    if libres:
+                        self.golpe(str(random.choice(libres) + 1), self.tono("w"), 0.75, 0.4)
+            self.oi[que] = v
+
+
+class _EnVivo(_Club):
+    """Elige la escena según la fuerza de la canción y usa los colores de su vibra."""
+    def escena(self, n):
+        if n is not None and (n % 128 == 0 or self.toca is None):
+            suaves, fuertes = ("dv_escenario", "dv_pingpong", "dv_palmas", "dv_perreo"), ("dv_carrera", "dv_laser", "dv_triangulos", "dv_contra", "dv_palmas", "dv_perreo", "dv_rayo")
+            lista = [k for k in (fuertes if self.energia > 0.4 else suaves) if k in CLUB and CLUB[k] is not self.toca]
+            self.toca = CLUB[random.choice(lista)]
+        e = self.toca or self
+        DJ["estilo"], DJ["sorpresa"] = ("Subida" if self.sin_bajo >= 4 else e.nombre), None
+        return e
+
+    def _partir(self):
+        super()._partir()
+        self.toca = None
+
+
+class _Subida(_Club):
+    """Cuatro compases que suman focos y velocidad, un silencio y la caída."""
+    def tocar(self, n):
+        q = n % 128
+        if q == 0:
+            self.vuelta += 1 if n else 0
+            self.golpe("123456", self.tono("w"), 1.0, 2.2)
+        if q < 64:                                     # la fiesta
+            if q % 4 == 0 and q:
+                self.golpe("246" if q % 8 else "135", self.c(q // 4 % 2), 1.0, 1.1)
+            elif q % 4 == 2:
+                self.golpe("14 25 36 25".split()[q // 4 % 4], self.c(2), 0.8, 0.6)
+        elif q < 124:                                  # la subida
+            r = q - 64
+            paso = 4 if r < 16 else 2 if r < 40 else 1
+            if r % paso == 0:
+                j = r // paso
+                cuantos = 1 + r // 24
+                for m in range(cuantos):
+                    self.golpe(str((j + m * 3) % 6 + 1), entre(self.c(m), BLANCO, r / 120), 1.0, paso * 0.45)
+        # los últimos 4 pasos van a oscuras: el silencio antes de reventar
+
+
+_CLUB_DEF = [   # clave, nombre, descripción, paletas, piso, estela, chispas con platillos, grupos que contestan la caja, compases
+    ("dv_palmas", "Bombo y palmas", "El bombo al medio, las palmas en las puntas y chispas con los platillos", _PALS_CLUB, .05, .95, True, None,
+     ["25a . 16b . 25a 25a 16b 34c", "25a . 34b . 25a 25a 34b 16c", "25a . 16b . 25a 25a 16b 34c", "25a 14c 36b . 25a 36c 14b 25b"]),
+    ("dv_carrera", "Persecución", "Dos luces corren enfrentadas y se devuelven en cada frase", _PALS_CLUB, .05, .9, False, None,
+     ["1a/4b 2a/5b 3a/6b 4a/1b 5a/2b 6a/3b 1a/4b 2a/5b", "3a/6b 4a/1b 5a/2b 6a/3b 1a/4b 2a/5b 3a/6b 4a/1b",
+      "6a/3b 5a/2b 4a/1b 3a/6b 2a/5b 1a/4b 6a/3b 5a/2b", "4a/1b 3a/6b 2a/5b 1a/4b 6c/3d 5c/2d 4c/1d 3c/6d"]),
+    ("dv_laser", "Láser", "Una luz rapidísima cose la pieza de lado a lado, en dos colores", _PALS_CLUB, .03, .42, False, None,
+     ["1a 4b 2a 5b 3a 6b 1a . 3b 6a 2b 5a 1b 4a . .", "16a . 25b . 34a . 25b . 1a 2a 3a 4b 5b 6b . .",
+      "1a 4b 2a 5b 3a 6b 1a . 3b 6a 2b 5a 1b 4a . .", "135c . 246d . 135c . 246d . 6a 5a 4a 3b 2b 1b . ."]),
+    ("dv_triangulos", "Triángulos", "2-4-6 contra 1-3-5, y al final de la frase se apuran", _PALS_CLUB, .05, 1.1, False, None,
+     ["246a . 135b . 246a . 135b .", "246a . 135b . 246a . 15c 24c", "246a . 135b . 246a . 135b .", "246a 135b 246a 135b 14c 25d 36c 15d"]),
+    ("dv_perreo", "Perreo", "Marca el tumpa-tumpa: medio, puntas, frente", _PALS_CLUB, .06, .85, True, None,
+     ["25a . . 16b . . 34b . 25a . . 16b . . 34b .", "25a . . 16b . . 34b . 25a . . 34c . . 16c .",
+      "25a . . 16b . . 34b . 25a . . 16b . . 34b .", "14a . . 36b . . 14b . 25d . . 1c 2c 3c 4c 5c"]),
+    ("dv_pingpong", "Ping-pong", "Un lado tira, el otro se la devuelve", _PALS_CLUB, .06, 1.0, False, None,
+     ["123a . . 3a 456b . . 4b", "1a 3a 2a . 6b 4b 5b .", "123a . . 3a 456b . . 4b", "2c . 5d . 13a . 46b ."]),
+    ("dv_rayo", "Relámpago 1-4-6-3-5", "El salto de la tormenta, justo antes de cada compás", _PALS_CLUB, .06, .7, False, None,
+     ["25a . . . 14b . . . 25a . . 1w 4w 6w 3w 5w", "25a . . . 36b . . . 25a . . 5w 3w 6w 4w 1w"]),
+    ("dv_contra", "Contragolpe", "Un color cae en el golpe y el otro, justo entremedio", _PALS_CLUB, .04, .6, False, None,
+     ["14a 25b 36a 25b 14a 25b 36a 25b", "135a 2b 135a 4b 135a 6b 135a 4b", "14a 25b 36a 25b 14a 25b 36a 25b", "246b 1a 246b 3a 246b 5a 246b 3a"]),
+    ("dv_escenario", "Escenario", "Fondo de color profundo y focos claros que van eligiendo su lugar", _PALS_CLUB, .34, 1.6, False, None,
+     ["1w . 5w . 3w . 6w .", "2w . 4w . 1w . 5w .", "16c . 25c . 34c . 25c .", "3w . 6w . 2w . 14w ."]),
+    ("dv_apagon", "Apagón", "Todo negro, y solo los golpes importantes prenden la pieza", _PALS_CLUB, 0, 1.5, False, None,
+     ["123456a . . . 14b . . .", "36c . . . 25b . 25b .", "123456a . . . 14b . . .", "1c . 5c . 3c . 46b ."]),
+    ("dv_arco", "Arcoíris de club", "Los seis colores corren por el riel y cambian de lugar", _PALS_ARCO, .12, 1.3, True, None,
+     ["14a 25b 36c 14d 25e 36f 14a 25b", "1a 2b 3c 4d 5e 6f 135a 246d", "36c 14d 25e 36f 14a 25b 36c 14d", "6f 5e 4d 3c 2b 1a 246b 135e"]),
+    ("dv_oido", "Batería", "Cada parte con sus focos: bombo al medio, caja en las puntas, platillos en los libres", _PALS_CLUB, .05, 1.0, True, ("16", "34", "14", "36"),
+     ["25a . . . 25a . . .", "25a . . . 25a . 25b ."]),
+]
+CLUB = {}
+for _clave, _nom, _desc, _ps, _piso, _cola, _bri, _caja, _comp in _CLUB_DEF:
+    CLUB[_clave] = _Club(_comp, _ps, _piso, _cola, _bri, _caja)
+    CLUB[_clave].nombre = _nom
+CLUB["dv_subida"] = _Subida(["."], _PALS_CLUB, .05)
+for _vieja in ("dj", "dj_tierno", "dj_onda", "dj_fiesta", "dj_experimental"):
+    EFECTOS.pop(_vieja)
+EFECTOS["dj"] = ("DJ en vivo", "", "DJ en vivo", "Saca los colores de la canción y va cambiando de estilo solo", [_MG, _VI, _CE], _EnVivo(["."], None, .06), 0.04, True)
+for _clave, _nom, _desc, _ps, *_ in _CLUB_DEF[:7] + [("dv_subida", "Subida y caída", "Acelera, se queda un segundo a oscuras y revienta", _PALS_CLUB)] + _CLUB_DEF[7:]:
+    EFECTOS[_clave] = (_nom, "", "DJ en vivo", _desc, list(_ps[0]), CLUB[_clave], 0.04, True)
 
 
 def ajuste_recomendado(k):
