@@ -1,6 +1,6 @@
 "use strict";
 // La página. No sabe cómo se manejan las luces: eso lo hace motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION = '15';
+const VERSION = '16';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -11,7 +11,7 @@ const CORTE = 9;
 
 let D = null;                                   // datos.json
 let S = { actual: null, auto: null, temp: 0, dj: null, brillo: 100, velocidad: 100, quieto: false };
-let FAV = guardado('fav', []), TAB = guardado('pestana15', 'Fijas'), ABIERTOS = new Set(), tocado = 0;
+let FAV = guardado('fav', []), TAB = guardado('pestana16', 'Fijas'), ABIERTOS = new Set(), tocado = 0;
 
 // ---------- lista de efectos ----------
 function tarjeta(k, n) {
@@ -58,7 +58,7 @@ async function cargarPrevias() {
 const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 // ---------- la pared: seis focos alumbrando desde arriba, del 1 al 6 ----------
 const MAPAS = {}, CURVA = new Uint8ClampedArray(4096).map((_, i) => 255 * Math.pow(i / 4095, 1 / 2.2));
-const LINEAL = new Float32Array(256).map((_, i) => Math.pow(i / 255, 2));
+const LINEAL = new Float32Array(256).map((_, i) => Math.pow(i / 255, 1.3));
 function mapa(w, h, alto) {              // cuánta luz de cada foco le llega a cada punto de la pared (ángulo y distancia)
   const id = w + 'x' + h; if (MAPAS[id]) return MAPAS[id];
   const prof = .46, m = new Float32Array(w * h * 6);
@@ -79,7 +79,7 @@ function iluminar(cv, cols, alto) {
   const l = new Float32Array(18), d = im.data;
   for (let i = 0; i < 6; i++) for (let k = 0; k < 3; k++) l[i * 3 + k] = LINEAL[Math.max(0, Math.min(255, cols[i][k] | 0))];
   for (let j = 0, p = 0, q = 0; j < w * h; j++, p += 6, q += 4) {
-    let R = .0075, G = .0055, B = .011;
+    let R = .006, G = .0045, B = .009;
     for (let i = 0; i < 6; i++) { const f = m[p + i]; R += f * l[i * 3]; G += f * l[i * 3 + 1]; B += f * l[i * 3 + 2]; }
     const x = Math.max(R, G, B), e = x * 1.9, t = (e / (1 + e)) * 1.28 / x, blanco = Math.max(0, x - .85) * .07;   // sube sin perder el color
     d[q] = CURVA[Math.min(4095, (R * t + blanco) * 4095 | 0)]; d[q + 1] = CURVA[Math.min(4095, (G * t + blanco) * 4095 | 0)]; d[q + 2] = CURVA[Math.min(4095, (B * t + blanco) * 4095 | 0)]; d[q + 3] = 255;
@@ -163,7 +163,7 @@ function pintaPestanas() {
 }
 $('pestanas').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
-  TAB = b.dataset.t; guardar('pestana15', TAB); $('buscar').value = '';
+  TAB = b.dataset.t; guardar('pestana16', TAB); $('buscar').value = '';
   $('pestanas').querySelectorAll('button').forEach(x => x.setAttribute('aria-current', x === b));
   pintaLista();
   const p = $('pestanas'); p.scrollTo({ left: b.offsetLeft - 60, behavior: 'smooth' });
@@ -298,7 +298,7 @@ $('prenderMio').onclick = () => { salirJuego(); usarInvento({ nombre: 'Tu mezcla
 
 // ======================= Jugar =======================
 let ESCONDIDOS = new Set(), JUEGO = null, tJuego = 0, TINTA = 'ff0000', PINT = APAGADOS.map(c => [...c]);
-let INV = guardado('invento', null), GUARDADOS = guardado('inventos', []), ESTILO = 'Cualquiera';
+let INV = guardado('invento', null), GUARDADOS = guardado('inventos', []), ESTILO = 'Sorpresa';
 const uno = l => l[Math.floor(Math.random() * l.length)], azarEntre = (a, b) => a + Math.random() * (b - a);
 const TINTAS = ['ff0000', 'ff5000', 'ffb000', 'ffe800', '80ff00', '00ff30', '00ffb0', '00d0ff', '0070ff', '0010ff', '7000ff', 'ff00c0', 'ff0060'];
 function tono(h, s = 1, v = 1) {
@@ -306,21 +306,66 @@ function tono(h, s = 1, v = 1) {
   return [f(5), f(3), f(1)];
 }
 // ---- Inventa una: colores que combinan + un movimiento + un nombre, distinto cada vez ----
-const COSA = ['Mango', 'Pantera', 'Volcán', 'Cometa', 'Sirena', 'Jaguar', 'Tucán', 'Medusa', 'Guayaba', 'Cobra', 'Selva', 'Martini', 'Cassette', 'Planeta', 'Tigre', 'Pulpo', 'Diamante', 'Tornado', 'Maracuyá', 'Motel', 'Dragón', 'Flamenco', 'Karaoke', 'Satélite', 'Coctel', 'Iguana', 'Perla', 'Trueno', 'Papaya', 'Espejismo'];
-const COMO = ['de medianoche', 'en Tokio', 'a las 3', 'sin dormir', 'en llamas', 'del futuro', 'bajo cero', 'con hielo', 'de otro planeta', 'en Marte', 'al revés', 'sin frenos', 'en cámara lenta', 'bajo el agua', 'en La Habana', 'con limón', 'de contrabando', 'en Las Vegas', 'de domingo', 'sin permiso', 'en el espacio', 'con chile', 'a escondidas', 'de verano'];
-function paletaNueva() {
-  const h = Math.random(), giro = azarEntre(-.03, .03);
-  const t = uno([[0, .5], [0, .33, .66], [0, .08, .5], [0, .42, .58], [0, .25, .5, .75], [0, .08, .16, .58], [0, .12, .24, .36], [0, .5, .05, .55]]);
-  const p = t.map((x, i) => tono((h + x + giro * i + 1) % 1, 1, 1));
-  if (Math.random() < .22) p.push([255, 235, 215]);
-  return p.sort(() => Math.random() - .5);
+const COSA = ['Mango', 'Pantera', 'Volcán', 'Cometa', 'Sirena', 'Jaguar', 'Tucán', 'Guayaba', 'Selva', 'Martini', 'Cassette', 'Tigre', 'Tornado', 'Maracuyá', 'Dragón', 'Flamenco', 'Satélite', 'Coctel', 'Iguana', 'Trueno', 'Papaya', 'Espejismo'];
+const COMO = ['de medianoche', 'en Tokio', 'a las 3', 'sin dormir', 'en llamas', 'del futuro', 'con hielo', 'en Marte', 'al revés', 'sin frenos', 'en La Habana', 'con limón', 'de contrabando', 'en Las Vegas', 'sin permiso', 'en el espacio', 'de verano'];
+const SUAVES = ['Seda', 'Luna', 'Durazno', 'Canela', 'Nube', 'Terciopelo', 'Miel', 'Pétalo', 'Brisa', 'Lavanda', 'Siesta', 'Marea', 'Almendra', 'Rocío', 'Susurro', 'Perla'];
+const COMO2 = ['de domingo', 'en voz baja', 'en cámara lenta', 'con lluvia', 'bajo las sábanas', 'sin apuro', 'de abril', 'frente al mar', 'a escondidas', 'de madrugada', 'con vainilla', 'de invierno'];
+// paletas armadas a mano: el primero manda, el segundo acompaña, el tercero y el cuarto dan el acento
+const PALETAS = {
+  'Romántica': ['ffb38a c9a2ff ff9db4', 'ff9aa8 ffd0c0 f0a0e8', 'ffa884 a4b4ff e0a4f0', 'd85090 ff9c8c ffc8a0', 'b04078 ffa07c e890c0', 'ffa04c d0485c ff8c90', 'e888b0 b890f0 ffd8c0', 'c03c58 ff8488 ffb070', '9060d0 ff90b8 ffc0a0', 'f07868 ffac78 e080b0'],
+  'Relajo': ['5078c8 4c98b0 d0e8ff', 'ffa87c ff9c94 ffe2bc', '3878c8 48c8c0 ffd0a0', '6858d0 5090e0 c0a8ff', '28a078 60d0b0 ffe0a0', 'd87848 ffb070 a070c0', '4060c0 9070e0 ff9898', '308898 70c8b0 ffc890', '8870d8 c090f0 ffb898', 'e8a058 d07068 8068b8'],
+  'Amigos': ['ff5040 3850f0 ffb050', 'e83090 4838d8 ff8040 ffe8d0', '1850d0 30d8d8 ff6098', 'ff7050 ffc050 e040a0 40c8c0', '7030e0 f030a0 ffa040', 'ff8830 d83870 5040d0 ffd890', '10a0b0 ff6c20 ffd078', 'f04080 ffb848 30c8b0', '6030c8 30a0e8 ffa860', 'c02880 ff7848 48d0c0'],
+  'Loca': ['ff2028 1838f8 ffb830', 'ff3c98 38d0f0 6028e0', '48e080 a030f0 ff5040', 'ff6018 7018f0 20d0c0', 'ffd030 f02080 2048f0', 'e020c0 20e0b0 ffa020', 'ff1848 ffc020 20a0ff', '9028ff b8f030 ff4080'],
+};
+PALETAS.Fija = [...PALETAS.Amigos, ...PALETAS['Romántica'], ...PALETAS.Relajo, ...PALETAS.Loca];
+const FOCO = h => { const v = deHex(h).map(x => Math.pow(x / 255, 2.2)), m = Math.max(...v); return v.map(x => x / m * 255); };   // de color de pantalla a ampolleta
+const fuerza = (c, f) => c.map(v => Math.round(v * f * f * f));
+function variar(h) {                       // corre apenas el tono, para que nunca salga igual
+  const [r, g, b] = deHex(h).map(x => x / 255), M = Math.max(r, g, b), m = Math.min(r, g, b), d = M - m || 1e-6;
+  const t = (M === r ? (g - b) / d + 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6;
+  return aHex(tono((t + azarEntre(-.028, .028) + 1) % 1, d / M, M));
 }
-function inventar() {
-  const estilo = ESTILO === 'Cualquiera' ? uno(['Fija', 'Tranquila', 'Tranquila', 'Loca', 'Loca']) : ESTILO, p = paletaNueva();
-  let cols = p, mov = 'Fijo';
-  if (estilo === 'Fija') cols = [...uno(['000111', '010101', '012210', '011110', '012012', '001122', '010010', '012321', '000010', '012120', '110011', '012330'])].map(c => p[+c % p.length]);
-  else mov = uno(D.vivos[estilo === 'Tranquila' ? 'Tranquilas' : 'Locas'].filter(m => !INV || m !== INV.mov));
-  usarInvento({ nombre: uno(COSA) + ' ' + uno(COMO), cols, mov });
+// lo que entiende cuando le escriben: [palabras, colores, ánimo]
+const SABE = [
+  ['rojo roja rojos pasion fuego infierno', 'ff2028 f04030 ff7030'], ['azul azules', '2050f0 3890f0 1830b0'], ['celeste cielo', '58b8f8 a0d8ff 3880e0'], ['verde verdes', '30c060 70e080 108858'],
+  ['morado morada violeta purpura uva', '8838e8 b060f0 5828c0'], ['lila lavanda', 'b890ff d8a8ff 8868e0'], ['rosa rosado rosada', 'ff80a8 ffa8c0 f04888'], ['fucsia magenta', 'ff2090 d020b0 ff60b0'],
+  ['naranjo naranja anaranjado', 'ff8028 ffa040 f05020'], ['amarillo amarilla limon', 'ffd030 ffe070 f0a020'], ['dorado oro champana champagne', 'ffb858 ffd898 e08830'], ['turquesa calipso menta', '30d0c0 80e8d0 1898a8'],
+  ['blanco blanca clara claro', 'fff0e0 ffe0c0 ffd0a0'], ['cafe chocolate canela', 'd07838 a04828 ffb880'], ['durazno melon', 'ffb08c ff9078 ffd0b0'],
+  ['mar playa oceano isla costa', '2078d8 38c8d0 ffd098', 'Relajo'], ['caribe tropical tropico hawaii brasil', '20c8c0 ff6850 ffc040', 'Amigos'], ['atardecer ocaso crepusculo', 'ff9040 f05868 8848c0', 'Relajo'],
+  ['amanecer', 'ffb888 f890a8 88a8f0', 'Relajo'], ['bosque selva jardin planta plantas', '209058 70c068 ffc878', 'Relajo'], ['lluvia tormenta', '4870c0 5898b8 c8e0ff', 'Relajo'], ['nieve hielo invierno frio', 'b0d8ff 5090f0 e8f4ff', 'Relajo'],
+  ['espacio galaxia universo estrellas planeta luna', '5028c0 2848d8 e058c0', 'Relajo'], ['noche medianoche', '3838b8 6830b8 ffb070'], ['fogata chimenea velas vela', 'e04828 ff8838 ffd090', 'Relajo'], ['verano piscina', '28b8e0 ff7890 ffd860', 'Amigos'],
+  ['otono', 'e07028 c83830 f0b048', 'Relajo'], ['primavera flor flores', 'ff90b8 88d070 ffe090', 'Relajo'], ['desierto marte', 'e07040 ffb070 9858b0'], ['aurora', '40e090 28b0b0 9050e8', 'Relajo'],
+  ['tokio neon cyberpunk futuro', 'ff3098 30c8f0 6828d8', 'Amigos'], ['las vegas casino', 'ffb840 f02838 a030d0', 'Loca'], ['halloween terror miedo', 'ff6818 6020b8 50c030', 'Loca'], ['navidad pascua', 'e02838 28a850 ffc868', 'Amigos'],
+  ['mango', 'ffb030 ff7828 f04038'], ['sandia frutilla cereza', 'ff3858 ff8098 50c878'], ['vino uva', 'a02050 d84060 ffb078', 'Romántica'], ['algodon azucar chicle dulce tierno tierna ternura', 'ff98c0 c0a8ff ffd0b0', 'Romántica'],
+  ['amor pareja cita novia novio polola pololo romantico romantica beso abrazo corazon sexy sensual aniversario', 'f07090 ffb090 a070d8', 'Romántica'],
+  ['relajo relajar relajada tranquilo tranquila calma paz dormir descansar leer meditar yoga suave chill siesta', 'ffb080 a090e0 70a8d8', 'Relajo'],
+  ['amigo amigos amigas previa junta cumple cumpleanos asado brindis conversar', 'ff7050 e040a0 ffc058', 'Amigos'],
+  ['fiesta carrete disco loco loca perreo reggaeton bailar baile rave electronica techno', 'ff2890 4040f0 ffb030', 'Loca'],
+  ['fijo fija quieto quieta', '', 'Fija'], ['lento lenta', '', 'Relajo'], ['rapido rapida fuerte energia', '', 'Loca'],
+].map(([p, c, a]) => [new Set(p.split(' ')), c ? c.split(' ') : [], a]);
+let PEDIDO = '', DICE = '';
+function entender(txt) {
+  const ps = plano(txt).split(/[^a-z0-9]+/).filter(p => p.length > 2), hay = SABE.filter(x => ps.some(p => x[0].has(p) || x[0].has(p.replace(/(e?s)$/, ''))));
+  const animo = (hay.filter(x => x[2]).pop() || [])[2], soloColor = hay.filter(x => SABE.indexOf(x) < 15), mandan = soloColor.length ? soloColor : hay.filter(x => x[1].length);
+  const pal = []; for (let j = 0; j < 3; j++) for (const x of mandan) if (pal.length < 4 && x[1][j]) pal.push(x[1][j]);
+  return { hay: hay.length > 0, animo, pal };
+}
+function inventar(dejar) {                 // dejar: 'colores' o 'mov' = se queda con eso y cambia lo otro
+  const antes = INV && INV.base ? INV : null, e = PEDIDO ? entender(PEDIDO) : {};
+  DICE = PEDIDO && !e.hay ? 'Esas palabras no las conozco, así que improvisé. Prueba con colores, lugares o momentos.' : '';
+  let animo = ESTILO !== 'Sorpresa' ? ESTILO : e.animo || uno(['Romántica', 'Relajo', 'Amigos', 'Loca', 'Fija']);
+  if (dejar && antes) animo = antes.animo;
+  const base = dejar === 'colores' && antes ? antes.base : (e.pal && e.pal.length ? e.pal : uno(PALETAS[animo].filter(p => !antes || p !== antes.de)).split(' ')).map(variar);
+  let cols, mov = 'Fijo';
+  if (animo === 'Fija') {                  // cada foco con su color y su fuerza: el fondo más hondo, un acento
+    const dib = uno(['012102', '001120', '010012', '021120', '011022', '012210', '100021']), f = uno([[1, .9, .75, .75, .9, 1], [.75, .9, 1, 1, .9, .75], [1, .8, .7, .7, .8, 1], [.7, .75, .8, .9, 1, 1]]);
+    cols = [...dib].map((j, i) => fuerza(FOCO(base[+j % base.length]), f[i]));
+  } else {
+    cols = base.map((h, i) => fuerza(FOCO(h), i === 0 && (animo === 'Romántica' || animo === 'Relajo') ? .8 : animo === 'Romántica' || animo === 'Relajo' ? .93 : 1));
+    mov = dejar === 'mov' && antes ? antes.mov : uno(D.vivos[animo].filter(m => !INV || m !== INV.mov));
+  }
+  const calma = animo === 'Romántica' || animo === 'Relajo';
+  usarInvento({ nombre: uno(calma ? SUAVES : COSA) + ' ' + uno(calma ? COMO2 : COMO), cols, mov, base, animo });
 }
 function usarInvento(g) { INV = g; guardar('invento', g); tocado = 0; tFoto = 0; Motor.mio(g.cols, g.mov); if (S.actual === 'mi_efecto') onEstado({}); }
 function tarjetaInvento(g, i) {
@@ -338,7 +383,13 @@ function pintaPanel() {
   const p = $('panel'); p.hidden = !PANEL; $('jPintar').setAttribute('aria-pressed', JUEGO === 'pintar'); $('jTocar').setAttribute('aria-pressed', JUEGO === 'tocar');
   document.body.classList.toggle('jugando', !!JUEGO); document.body.classList.toggle('con-panel', !!PANEL); if (!PANEL) return;
   const b = (a, t, si) => `<button data-a="${a}"${si === undefined ? '' : ` aria-pressed="${si}"`}>${t}</button>`;
-  if (PANEL === 'inventar') { p.innerHTML = '<p>Toca otra vez y sale una distinta. ¿Cómo la quieres?</p><div class="accs cuatro">' + ['Cualquiera', 'Fija', 'Tranquila', 'Loca'].map(x => b('estilo:' + x, x, x === ESTILO)).join('') + '</div><div class="accs">' + b('guardar', 'Guardar') + '</div>'; return; }
+  if (PANEL === 'inventar') {
+    p.innerHTML = `<form id="pedido"><label for="idea">¿Qué quieres ver?</label><div><input id="idea" type="text" maxlength="80" autocomplete="off" enterkeyhint="go" placeholder="noche en la playa con mi pareja" value="${esc(PEDIDO)}"><button>Crear</button></div></form>` +
+      (DICE ? `<p role="status">${DICE}</p>` : '') + '<div class="accs tres">' + ['Sorpresa', 'Romántica', 'Relajo', 'Amigos', 'Loca', 'Fija'].map(x => b('estilo:' + x, x, x === ESTILO)).join('') + '</div><div class="accs">' +
+      b('inv:mov', 'Otros colores') + (INV && INV.mov !== 'Fijo' ? b('inv:colores', 'Otro movimiento') : '') + b('guardar', 'Guardar') + '</div>';
+    $('pedido').onsubmit = e => { e.preventDefault(); PEDIDO = $('idea').value.trim(); $('idea').blur(); ESTILO = 'Sorpresa'; inventar(); pintaPanel(); };
+    return;
+  }
   const tocar = PANEL === 'tocar';
   p.innerHTML = `<p>${tocar ? 'Toca los números de arriba, con varios dedos si quieres.' : 'Elige un color y pasa el dedo por los números de arriba.'}</p><div class="tintas">` +
     `<button class="azar" data-c="azar" aria-label="Color al azar" aria-pressed="${TINTA === 'azar'}"></button>` + TINTAS.map(c => `<button data-c="${c}" aria-label="Color ${c}" aria-pressed="${TINTA === c}" style="background:#${c}"></button>`).join('') +
@@ -379,13 +430,14 @@ function repetir() {
   vuelta = setInterval(() => { const t = performance.now() - t0; while (t >= v * largo + g[i][0]) { golpear(g[i][1], g[i][2]); if (++i === g.length) { i = 0; v++; } } }, 12);
 }
 $('panel').onclick = e => {
-  const b = e.target.closest('button'); if (!b) return;
+  const b = e.target.closest('button'); if (!b || b.closest('form')) return;
   if (b.dataset.c) { TINTA = b.dataset.c; pintaPanel(); return; }
   const [a, x] = b.dataset.a.split(':');
   if (a === 'estilo') { ESTILO = x; inventar(); }
+  else if (a === 'inv') inventar(x);
   else if (a === 'guardar') return guardarInvento(JUEGO === 'pintar' ? { nombre: uno(COSA) + ' ' + uno(COMO), cols: PINT.map(c => [...c]), mov: 'Fijo' } : INV, b);
   else if (a === 'todas') { const c = colorTinta(); PINT = PINT.map(() => [...c]); Motor.pintar(PINT); }
-  else if (a === 'revolver') { const p = paletaNueva(); PINT = PINT.map(() => uno(p)); Motor.pintar(PINT); }
+  else if (a === 'revolver') { const p = uno(PALETAS.Fija).split(' ').map(h => FOCO(variar(h)).map(Math.round)); PINT = PINT.map(() => uno(p)); Motor.pintar(PINT); }
   else if (a === 'grabar') CINTA = { golpes: [] };
   else if (a === 'repetir') repetir();
   else if (a === 'borrar') pararCinta();

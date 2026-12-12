@@ -3812,6 +3812,390 @@ for _clave, _nom, _desc, _grupo, _cls, _pal, _bri in CUENTOS:
     EFECTOS["viv_" + _clave] = (_nom, "", _grupo, _desc, _pal, _cls(_pal), 0.06 if _grupo == "Tranquilas" else 0.04, False)
     AJUSTE_REC["viv_" + _clave] = (100, _bri)
     CLASE_VIVA[_nom] = _cls
+# ======================================================================
+#  ESCENAS: compuestas como las de un iluminador.  Un color manda, otro acompaña y uno chico da el acento;
+#  no todos los focos van igual de fuertes.  Las mezclas se hacen en OKLab (como ve el ojo), así no pasan por gris.
+#  Los colores se escriben como se ven en pantalla y se traducen a lo que necesita la ampolleta.
+#  Cada movimiento es una función (c = colores, k = foco 0 a 5, s = segundos) -> color
+# ======================================================================
+def _lab(rgb):
+    r, g, b = [max(0.0, v / 255) for v in rgb]
+    l, m, s = [x ** (1 / 3) for x in (.4122214708 * r + .5363325363 * g + .0514459929 * b, .2119034982 * r + .6806995451 * g + .1073969566 * b,
+                                      .0883024619 * r + .2817188376 * g + .6299787005 * b)]
+    return (.2104542553 * l + .7936177850 * m - .0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + .4505937099 * s, .0259040371 * l + .7827717662 * m - .8086757660 * s)
+
+
+def _de_lab(c):
+    L, a, b = c
+    l, m, s = [x * x * x for x in (L + .3963377774 * a + .2158037573 * b, L - .1055613458 * a - .0638541728 * b, L - .0894841775 * a - 1.2914855480 * b)]
+    return tuple(int(max(0, min(255, round(255 * v)))) for v in (4.0767416621 * l - 3.3077115913 * m + .2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - .3413193965 * s,
+                                                                -.0041960863 * l - .7034186147 * m + 1.7076147010 * s))
+
+
+def _tono(txt):
+    """"ffb48c" o "ffb48c*.5" (a media fuerza, según el ojo) -> color para la ampolleta"""
+    h, _, f = txt.partition("*")
+    v = [(int(h[j:j + 2], 16) / 255) ** 2.2 for j in (0, 2, 4)]
+    return tuple(int(round(255 * x / max(v) * float(f or 1) ** 3)) for x in v)
+
+
+_P = lambda txt: [_tono(x) for x in txt.split()]
+_mx = lambda a, b, f: tuple(x + (y - x) * max(0.0, min(1.0, f)) for x, y in zip(a, b))
+_lv = lambda c, f: tuple(x * max(0.0, f) for x in c)
+_ga = lambda d, an: math.exp(-(d / an) ** 2)
+_on = lambda s, per, f=0.0: .5 - .5 * math.cos(2 * math.pi * (s / per + f))       # va y viene entre 0 y 1
+_FONDO = (0, 1, 2, 2, 1, 0)                                                        # qué tan al fondo de la pieza está cada foco
+
+
+def _az(*x):
+    v = 0.0
+    for j, n in enumerate(x):
+        v += n * (12.9898 + 65.233 * j)
+    v = math.sin(v) * 43758.5453
+    return v - math.floor(v)
+
+
+def _ru(semilla, x):                   # azar suave, para que nada se repita igual
+    i = math.floor(x)
+    return _az(semilla, i) + (_az(semilla, i + 1) - _az(semilla, i)) * suave(x - i)
+
+
+class _Escena:
+    def __init__(self, mov, pal):
+        self.mov, self.pal = mov, [_lab(c) for c in pal]
+
+    def c(self, j):
+        return self.pal[int(j) % len(self.pal)]
+
+    def __call__(self, i, t):
+        return _de_lab(self.mov(self.c, k_(i), max(0.0, t)))
+
+
+# ---------------- de a dos: nada salta, todo se acerca y se aleja ----------------
+def es_abrazo(c, k, s):
+    m = suave(_on(s, 24) * 1.5 - .2)
+    lado = 1 / (1 + math.exp(-(k - 2.5) * (3.2 - 2.5 * m)))
+    col = _mx(c(0), c(1), lado)
+    return _lv(_mx(col, c(2), m * _ga(k - 2.5, 2.4)), .72 + .28 * m * _ga(k - 2.5, 2) + .16 * (1 - m) * _ga(min(k, 5 - k), 1))
+
+
+def es_respirar(c, k, s):
+    fase = .42 * math.sin(2 * math.pi * s / 80)
+    a = _on(s, 9, (fase if k > 2 else 0) - .05 * _FONDO[k])
+    return _lv(_mx(c(1) if k > 2 else c(0), c(2), .55 * a), .58 + .42 * a)
+
+
+def es_petalos(c, k, s):
+    col = _lv(c(0), .62 + .1 * _ru(k, s / 7))
+    for n in range(int(s // 2.6) - 3, int(s // 2.6) + 1):
+        e = (s - n * 2.6) / 7.5
+        if 0 < e < 1:
+            x = 6 * _az(n, 3) + (1.7 if _az(n, 5) > .5 else -1.7) * e
+            col = _mx(col, c(1 + n % 3), .95 * math.sin(math.pi * e) ** 1.4 * _ga(_aro(k, x), .85))
+    return col
+
+
+def es_cortina(c, k, s):
+    x = 2.5 + 2.9 * math.sin(s * .19) + .5 * math.sin(s * .43)
+    col = _lv(_mx(c(0), c(1), _ru(k + 9, s / 8)), .66)
+    return _mx(col, c(2), _ga(k - x, 1.25) * (.85 + .15 * _ru(40, s * .8)))
+
+
+def es_luna(c, k, s):
+    borde = 1.3 * math.sin(s * .16) + .7 * math.sin(s * .37 + _FONDO[k])
+    f = 1 / (1 + math.exp(-(k - 2.5 - borde) * 1.5))
+    return _lv(_mx(_mx(c(0), c(1), f), c(2), .5 * (4 * f * (1 - f))), .7 + .3 * _ru(k + 3, s / 6))
+
+
+def es_nube(c, k, s):
+    a, b = suave(_ru(1, s / 9 + k * .55) * 1.6 - .3), suave(_ru(2, s / 12 - k * .6) * 1.6 - .3)
+    return _lv(_mx(_mx(c(0), c(1), a), c(2), b), .74 + .26 * _ru(7, s / 7 + k * .8))
+
+
+def es_vals(c, k, s):
+    n = s / 1.5                                        # tres tiempos: se deslizan en uno y descansan en dos
+    paso = 3 * math.floor(n / 3) / 3 + suave((n % 3) / 1.9)
+    a, b = _ga(_aro(k, paso % 6), .95), _ga(_aro(k, (paso + 3) % 6), .95)
+    return _mx(_mx(_lv(c(0), .6), c(1), a), c(2), b)
+
+
+def es_velas(c, k, s):
+    v = 1 if k > 2 else 0
+    ll = .8 + .2 * _ru(v + 20, s * 1.6) - .22 * max(0, _ru(v + 30, s * .7) - .72) / .28 * _ru(v + 33, s * 2.6)
+    cerca = (.62, 1, .5)[_FONDO[k]]
+    return _lv(_mx(c(1), c(0), cerca * ll), ll * (.5 + .5 * cerca))
+
+
+def es_susurro(c, k, s):
+    x = 5 * _ru(11, s / 8)
+    g = _ga(k - x, 1.0)
+    return _mx(_lv(_mx(c(0), c(1), _ru(k, s / 10)), .55), c(2), g * (.75 + .25 * _on(s, 5)))
+
+
+def es_latido(c, k, s):
+    n, e = divmod(s - .16 * _FONDO[k], 4.6)
+    g = _ga(e - .9, .48) + .65 * _ga(e - 1.95, .7)
+    f = _FONDO[k] == int(n) % 3
+    return _mx(_lv(c(0), .6), c(1) if f else c(2), g * (1 if f else .4))
+
+
+def es_copa(c, k, s):
+    a = s * .33 + .9 * math.sin(s * .13)
+    v = .5 + .5 * math.cos(2 * math.pi * k / 6 - a)
+    return _lv(_mx(_mx(c(0), c(1), v ** 1.5), c(2), .9 * max(0, v - .8) / .2 * _on(s, 13)), .55 + .45 * v)
+
+
+def es_brasas(c, k, s):
+    v = suave(_ru(k + 50, s / 3.6)) * .75 + .25 * _ru(k + 60, s * .9)
+    return _lv(_mx(_mx(c(0), c(1), v * 1.5), c(2), max(0, v - .68) * 2.6), .42 + .58 * v)
+
+
+def es_terciopelo(c, k, s):
+    v = _on(s, 15, -(_FONDO[k] * .23 + (.11 if k > 2 else 0)))
+    return _lv(_mx(_mx(c(0), c(1), suave(v)), c(2), 1.1 * max(0, 4 * v * (1 - v) - .55)), .5 + .5 * v)
+
+
+def es_dormirse(c, k, s):
+    e = min(1.0, s / 1200)
+    col = _mx(c(0), c(1), e * 2) if e < .5 else _mx(c(1), c(2), e * 2 - 1)
+    return _lv(col, (.95 - .68 * suave(e)) * (.86 + .14 * _on(s, 8 + 5 * e, k * .08)))
+
+
+# ---------------- con amigos: se nota que pasa algo, pero se puede conversar ----------------
+def es_guirnalda(c, k, s):
+    col = _lv(c(0), .74 + .26 * _ru(k + 70, s * .9))
+    n, e = divmod(s, 11)
+    return _mx(col, c(1 + int(n) % 3), _ga(e - 2 - k * .75, 1.5))
+
+
+def es_coctel(c, k, s):
+    n, e = divmod(s, 15)
+    n = int(n)
+    nivel = 6.6 * suave(e / 4.5) if e < 11 else 6.6 * (1 - suave((e - 11) / 3.6))
+    lleno = max(0.0, min(1.0, nivel - k + .25 * math.sin(s * 2.1 + k)))
+    trago = _mx(c(n), c(n + 1), k / 5 + .12 * math.sin(s * .8 + k))
+    return _mx(_lv(c(n), .25), trago, lleno)
+
+
+def es_azotea(c, k, s):
+    col = _lv(_mx(c(0), c(1), _FONDO[k] / 2 * (.7 + .3 * _on(s, 19))), .62)
+    per = 5 + 2.4 * _az(k, 8)
+    n, e = divmod(s + 9 * _az(k, 2), per)
+    if _az(k, n, 4) > .42:
+        col = _mx(col, c(2 + int(3 * _az(k, n, 6))), suave(e / .35) * (1 - suave((e - per + 1.6) / 1.5)))
+    return col
+
+
+def es_bola(c, k, s):
+    col = _lv(_mx(c(0), c(1), suave(.5 + .75 * math.sin(2 * math.pi * k / 6 - s * .22))), .68)
+    for v, f in ((.95, 0), (-.7, 2.3)):
+        col = _mx(col, c(3), .85 * _ga(_aro(k, (s * v + f) % 6), .5))
+    return col
+
+
+def es_fogon(c, k, s):
+    v = .5 * _ru(k + 80, s * 2.3) + .3 * _ru(k + 90, s * 4.6) + .25 * _ru(99, s * .5)
+    col = _lv(_mx(c(0), c(1), v * 1.4), .5 + .5 * v)
+    n, e = divmod(s, 2.3)
+    lado, y = _az(n, 4) > .5, e / 1.1 * 3 - 1.3
+    return _mx(col, c(2), _ga(_FONDO[k] - y, .55) * (1 if (k > 2) == lado else .12))
+
+
+def es_brindis(c, k, s):
+    n, e = divmod(s, 12)
+    col = _lv(_mx(c(0), c(1), _ru(k, s / 4)), .58 + .42 * _ga(e - .9, .55) + .2 * suave(e / 1) * (1 - suave((e - 1) / 9)))
+    q, f = divmod(s * 1.5 + k * .37, 1)
+    if _az(k, q, 3) > .58:                             # burbujas
+        col = _mx(col, c(2), .9 * math.exp(-f * 4) * suave(f / .12))
+    return col
+
+
+def es_piscina(c, k, s):
+    v = (.5 + .5 * math.sin(s * .9 + k * 1.3 + 1.2 * math.sin(s * .37))) * (.5 + .5 * math.sin(s * .63 - k * 1.9))
+    col = _lv(_mx(c(0), c(1), v * 1.6), .55 + .45 * min(1, v * 1.5))
+    return _mx(col, c(2), _ga(_aro(k, (s * .21) % 6), .8))             # el flotador que da vueltas
+
+
+def es_dembow(c, k, s):
+    n, e = divmod(s, 60 / 94 / 2)
+    n = int(n)
+    col, g = _mx(_lv(c(n // 64), .5), _lv(c(n // 64 + 1), .5), _FONDO[k] / 2), 0
+    for q in range(4):                                 # bombo en cada tiempo, caja en 3-3-2
+        m = n - q
+        d = e + q * 60 / 94 / 2
+        if m >= 0 and m % 2 == 0 and _FONDO[k] == (m // 2) % 2 * 2:
+            g = max(g, math.exp(-d * 2.6))
+        if m >= 0 and m % 8 in (3, 6) and _FONDO[k] == 1:
+            col = _mx(col, c(n // 64 + 2), math.exp(-d * 3.2))
+    return _mx(col, c(n // 64 + 1 - _FONDO[k] // 2), g)
+
+
+def es_ola(c, k, s):
+    n, e = divmod(s, 3.4)
+    n, x = int(n), e / 3.4 * 9.5 - 2
+    pos = k if n % 2 == 0 else 5 - k
+    col = _lv(_mx(c(n), c(n + 1), suave((x - pos) / 1.2 + .5)), .72)
+    return _mx(col, c(n + 2), .95 * _ga(pos - x, .75))
+
+
+def es_botella(c, k, s):
+    n, e = divmod(s, 11)
+    n = int(n)
+    vueltas = 18 + math.floor(6 * _az(n, 7))
+    giro = vueltas * (1 - (1 - min(1, e / 5.5)) ** 2.6)
+    base = _lv(_mx(c(n), c(n + 1), suave((e - 10) / 1)), .48 + .1 * _on(s, 3))
+    if e < 5.7:
+        return _mx(base, c(n + 2), _ga(_aro(k, giro % 6), .62 + .3 * (1 - e / 5.7)) * suave(e / .4))
+    return _mx(base, c(n + 2), (.8 + .2 * _on(e - 5.7, 1.4, .5)) * suave((11 - e) / .9)) if k == vueltas % 6 else _lv(base, 1 - .15 * suave((e - 5.7) / .5) * suave((11 - e) / .9))
+
+
+def es_karaoke(c, k, s):
+    n, e = divmod(s, 3.75)
+    n, r = int(n), s % 22.5
+    v = _on(s, 1.875, .5 * (k % 2))                    # el coro: cantan todos
+    coro = _lv(_mx(c(1), c(2), suave(v)), .7 + .3 * v)
+    x = _ru(5, n) * 5
+    x += (_ru(5, n + 1) * 5 - x) * suave((e - 2.6) / 1.1)
+    solo = _mx(_lv(_mx(c(0), c(1), k / 5), .6), c(3), _ga(k - x, .7))
+    return _mx(solo, coro, suave((r - 14.6) / .4) * (1 - suave((r - 21.9) / .6)))
+
+
+def es_neonbar(c, k, s):
+    n, e = divmod(s + (0, .18, .4)[_FONDO[k]], 6)
+    n = int(n)
+    dibujo = ((0, 0, 0, 1, 1, 1), (0, 1, 2, 2, 1, 0), (0, 1, 0, 1, 0, 1), (2, 0, 1, 1, 0, 2))
+    col = _mx(c(dibujo[(n - 1) % 4][k] + (n - 1) // 4), c(dibujo[n % 4][k] + n // 4), e / .12)
+    prende = 1 if e > .9 or k != int(6 * _az(n, 1)) else .35 + .65 * (_az(n, int(e * 14)) > .45)   # un tubo titubea al prender
+    return _lv(col, prende * (.94 + .06 * _ru(k, s * 3)))
+
+
+def es_cambio(c, k, s):
+    n, e = divmod(s, 2.8)
+    n = int(n)
+    dibujos = ((0, 0, 0, 1, 1, 1), (0, 1, 2, 2, 1, 0), (0, 1, 0, 2, 0, 1), (1, 1, 2, 0, 0, 2), (2, 0, 0, 1, 1, 2), (0, 2, 1, 0, 2, 1))
+    f = suave((e - .13 * (_FONDO[k] if n % 2 else 2 - _FONDO[k])) / .45)
+    col = _mx(c(dibujos[(n - 1) % 6][k]), c(dibujos[n % 6][k]), f)
+    return _lv(col, .78 + .22 * _ga(f - .6, .5))
+
+
+def es_feria(c, k, s):
+    x, (n, e) = 4 * math.sin(s * .35) + s * .8, divmod(s, 9)
+    v, f = suave(1.5 * math.sin(math.pi * (k - x) / 1.5) * .5 + .5), suave((e - 8) / 1)
+    return _lv(_mx(_mx(c(n), c(n + 1), f), _mx(c(n + 1), c(n + 2), f), v), .6 + .4 * max(v, 1 - v))
+
+
+# ---------------- para el día a día ----------------
+def es_hora(c, k, s):                  # clarita de día, cálida en la tarde, brasa en la noche
+    h = time.localtime(time.time())
+    h = h.tm_hour + h.tm_min / 60
+    puntos = [(0, 2, .5), (6, 2, .55), (7.5, 1, .85), (10, 0, 1), (16, 0, 1), (19, 1, .92), (21, 1, .78), (22.5, 2, .68), (24, 2, .5)]
+    for (h0, a, p), (h1, b, q) in zip(puntos, puntos[1:]):
+        if h0 <= h <= h1:
+            f = (h - h0) / (h1 - h0)
+            return _lv(_mx(c(a), c(b), f), p + (q - p) * f)
+    return c(1)
+
+
+def es_foco(c, k, s):                  # 25 minutos para concentrarse y 5 de descanso
+    e = s % 1800
+    descanso = suave((e - 1500) / 8) * (1 - suave((e - 1792) / 8)) if e > 1500 else 0
+    return _mx(_lv(c(0), 1 if k < 4 else .9), _lv(_mx(c(1), c(2), _on(s, 9, k / 6)), .8), descanso)
+
+
+def es_lluvia(c, k, s):
+    col = _lv(_mx(c(0), c(1), _ru(k, s / 5)), .55)
+    q, f = divmod(s * .8 + k * .61, 1)
+    return _mx(col, c(2), .6 * math.exp(-f * 3) * suave(f / .15)) if _az(k, q, 9) > .6 else col
+
+
+ESCENAS = [   # clave, nombre, descripción, ambiente, movimiento, colores (como se ven), intensidad
+    ("abrazo", "Abrazo", "Durazno y lila se acercan hasta volverse un solo rosado", "Ternura", es_abrazo, "ffb38a c9a2ff ff9db4", 75),
+    ("respirar", "Respirar juntos", "Cada lado respira a su ritmo, hasta que calzan", "Ternura", es_respirar, "ffa8a0 d8a8ff ffd2b0", 70),
+    ("petalos", "Pétalos", "Caen despacito, uno por uno, sobre un rosa suave", "Ternura", es_petalos, "ff9aa8*.8 ffd0c0 f0a0e8 ffb07c", 75),
+    ("cortina", "Domingo en la cama", "El sol entra por la cortina y se va moviendo", "Ternura", es_cortina, "ffa87c*.85 ff9c94*.8 ffe2bc", 85),
+    ("luna", "Luna y piel", "Luz de luna por un lado, tibieza por el otro", "Ternura", es_luna, "ffa884 a4b4ff e0a4f0", 70),
+    ("nube", "Algodón de azúcar", "Nubes rosadas, lilas y crema que se deshacen", "Ternura", es_nube, "ff9cc0 c4a8ff ffd8b4", 75),
+    ("vals", "Vals", "Dos luces giran por la pieza sin soltarse", "Ternura", es_vals, "b890e8*.7 ffa890 ff94c0", 75),
+    ("velas", "Dos velas", "Una a cada lado de la cama, y el resto en penumbra", "Noche de a dos", es_velas, "ffa04c d0485c*.6", 65),
+    ("susurro", "Susurro", "Una luz tibia camina en voz baja", "Noche de a dos", es_susurro, "b04078*.75 80449c*.7 ffa07c", 65),
+    ("latido", "Corazón tranquilo", "Pum-pum suave, que pasa de una fila a otra", "Noche de a dos", es_latido, "c03c58*.75 ff8488 e878a8", 65),
+    ("copa", "Vino tinto", "El rojo da vueltas en la copa, con un reflejo dorado", "Noche de a dos", es_copa, "8c1840*.7 d83c50 ffb070", 65),
+    ("brasas", "Después de la chimenea", "Las brasas se avivan y se apagan solas", "Noche de a dos", es_brasas, "b83030*.7 ff7040 ffb868", 65),
+    ("terciopelo", "Terciopelo", "Un pliegue de seda recorre la pieza, del fondo hacia ti", "Noche de a dos", es_terciopelo, "6c2c90*.75 d85090 ff9c8c", 65),
+    ("dormirse", "Quedarse dormidos", "Baja sola en 20 minutos, de durazno a brasa", "Noche de a dos", es_dormirse, "ffac78 f07868 b83c30", 60),
+
+    ("guirnalda", "Terraza con guirnaldas", "Luces cálidas que titilan, y a ratos pasa un color", "Para juntarse", es_guirnalda, "ffc080 ff7098 60c8d8 ffa030", 95),
+    ("coctel", "Barra de tragos", "Se sirve un trago, se toma y viene el siguiente", "Para juntarse", es_coctel, "ff5030 ffb040 f040a0 ff9860 40d0b0 c0e850", 95),
+    ("azotea", "Azotea", "Cae la noche y se prenden ventanas por la ciudad", "Para juntarse", es_azotea, "e05890*.8 4030b0*.9 ffc070 40c8e0 ff6848", 95),
+    ("bola", "Bola de espejos", "Reflejos que pasean lento sobre dos colores", "Para juntarse", es_bola, "e83090 4838d8 ff8040 ffe8d0", 95),
+    ("fogon", "Fogón en la playa", "Llamas vivas y chispas que suben al fondo", "Para juntarse", es_fogon, "d83820*.85 ff8830 ffd890", 95),
+    ("brindis", "Brindis", "Cada tanto, salud: sube el dorado y quedan burbujas", "Para juntarse", es_brindis, "e88838*.9 ffb058 fff0d0", 95),
+    ("piscina", "Fiesta en la piscina", "Reflejos de agua y un flotador rosado dando vueltas", "Para juntarse", es_piscina, "1850d0*.85 30d8d8 ff6098", 95),
+    ("dembow", "Perreo suave", "El ritmo del reggaetón sin flashes, con cola larga", "Para prenderse", es_dembow, "7030e0 f030a0 ffa040 2080f0", 95),
+    ("ola", "La ola", "Cruza la pieza y deja todo de otro color", "Para prenderse", es_ola, "f04080 3060f0 ffb848 30c8b0 a048f0", 95),
+    ("botella", "La botella", "Gira, frena y elige a alguien", "Para prenderse", es_botella, "4838c8 ff7050 ffe0b8 c03080 40d0d0 fff0d0", 95),
+    ("karaoke", "Karaoke", "Un foco sigue al que canta y en el coro entran todos", "Para prenderse", es_karaoke, "6030c8 e03890 30a0e8 ffe4c4", 95),
+    ("neonbar", "Bar de neón", "Los letreros cambian y un tubo siempre titubea", "Para prenderse", es_neonbar, "ff3060 30c0f0 ffa038 a040f0", 95),
+    ("cambio", "Cambio de escena", "Los colores se reordenan en la pieza, como en un concierto", "Para prenderse", es_cambio, "ff5040 3850f0 ffb050", 95),
+    ("feria", "Parque de diversiones", "Corren, se frenan y se devuelven", "Para prenderse", es_feria, "ff4050 ffc050 a040e8 30d0c0", 95),
+
+    ("hora", "Según la hora", "Clara de día, cálida en la tarde y brasa en la noche", "Para el día a día", es_hora, "fff0e0 ffcc94 ff8a44", 100),
+    ("foco", "Estudiar 25 y descansar 5", "Luz clara, y cuando se pone verde agua toca parar", "Para el día a día", es_foco, "fff0dc 50d0a0 60b0f0", 100),
+    ("lluvia", "Lluvia en la ventana", "Gotas suaves para leer o no hacer nada", "Para el día a día", es_lluvia, "5078c8*.85 4c98b0*.85 d0e8ff", 75),
+]
+_QUIETAS = [   # clave, nombre, descripción, ambiente, los 6 focos (1 a 6; el 3 y el 4 están al fondo), intensidad
+    ("dorada", "Hora dorada", "El último sol: dorado cerca, rosado al fondo", "Con estilo", "ffc070 ff9848 f0605c c84c88*.85 ff7c48 ffb864", 90),
+    ("rojoazul", "Rojo y azul de cine", "Rojo profundo contra azul, con el fondo en sombra", "Con estilo", "ff2028 f01830 a81040*.65 2820b0*.7 1838f8 2c68ff", 90),
+    ("replicante", "Ciudad del futuro", "Naranja con niebla y petróleo, como película de noche", "Con estilo", "ff8c30 ff6c20 e04818*.7 087888*.7 10a0b0 28c8d0", 90),
+    ("tokio", "Tokio con lluvia", "Fucsia y celeste reflejados en la calle mojada", "Con estilo", "ff3c98 b830d0 5028c0*.75 5028c0*.75 2890f0 38d0f0", 90),
+    ("amalfi", "Costa italiana", "Mar azul, limones y pared blanca", "Con estilo", "ffe8c8 2878e0 1448c0*.8 1448c0*.8 2898e0 ffd050", 90),
+    ("bugambilia", "Buganvilia", "Fucsia sobre muro de barro, con una hoja verde", "Con estilo", "ff4890 f02c80 d04828*.8 e06830*.8 f02c80 58b860*.85", 90),
+    ("paris", "París de noche", "Faroles dorados en una noche azul", "Con estilo", "ffb860 2838a0*.7 182c88*.65 182c88*.65 2838a0*.7 ffb860", 90),
+    ("orquidea", "Orquídea", "Morado con el centro rosado y un toque crema", "Con estilo", "a050e8 c858d8 ff70b0 ff70b0*.85 8840e0 ffdcc0*.85", 90),
+    ("mango", "Mango con chile", "Amarillo maduro, naranjo y un golpe de rojo", "Con estilo", "ffc038 ff9c28 f03828*.85 f03828 ff7c28 ffb030", 90),
+    ("caribe", "Agua del Caribe", "Turquesa cerca, azul hondo y arena tibia", "Con estilo", "48e0d0 20b8d8 1468c8*.8 1468c8*.8 20a8d8 ffcc90*.9", 90),
+    ("vinedo", "Viñedo", "Uva, vino y el sol entre las hojas", "Con estilo", "a03890 b02858 6c2080*.75 6c2080*.75 c83860 ffac58*.9", 90),
+    ("jardin", "Jardín de noche", "Verde esmeralda con rosas asomadas", "Con estilo", "ff7c9c 18a878 08705c*.75 08705c*.75 20b070 ff7c9c*.85", 90),
+    ("glaciar", "Glaciar", "Blanco hielo, celeste y un azul sin fondo", "Con estilo", "d8f0ff 78c8f8 2858d8*.8 1c38b0*.7 58b0f0 c0e8ff", 90),
+    ("desierto", "Desierto", "Terracota, arena y el cielo que se pone lila", "Con estilo", "ffb478 e87444 a860b8*.85 8050b8*.75 e06848 ffa868", 90),
+    ("estudio54", "Noche de los 70", "Dorado y magenta, puro glamour", "Con estilo", "ffbc50 e02c88 8c20a0*.8 8c20a0*.8 e02c88 ffbc50", 90),
+    ("aurora", "Aurora boreal", "Verde, turquesa y violeta, de un lado al otro", "Con estilo", "48e080 28d0a0 18a0b8*.85 4060d8*.8 7850e0 b058d8", 90),
+    ("galeria", "Galería de arte", "Una sola luz blanca en una pieza azul", "Con estilo", "2438c0*.8 2438c0*.75 1c2890*.65 1c2890*.65 2438c0*.75 fff0dc", 90),
+    ("sandia", "Sandía helada", "Rojo rosado, con menta en los bordes", "Con estilo", "68e0a8 ff4860 ff3058 ff3058 ff4860 68e0a8", 90),
+    ("volcan", "Volcán", "Lava al fondo y ceniza morada adelante", "Con estilo", "582070*.75 b02840*.85 ff4c18 ff8428 c82c38*.85 582070*.75", 90),
+    ("lavanda", "Campo de lavanda", "Lilas con un sol bajito entremedio", "Con estilo", "b890ff 9870f0 7850d8*.85 ffb070 9870f0 c8a0ff", 90),
+    ("acuario", "Acuario", "Azules hondos y un pez naranjo", "Con estilo", "1890d8 1058c8*.9 1838a8*.8 ff8038 1058c8*.9 18b0c8", 90),
+    ("cerezos", "Cerezos", "Rosados claros con una rama verde tibia", "Con estilo", "ffb8c8 ff90b0 f070a0*.9 f070a0*.9 a8c870*.85 ffb8c8", 90),
+    ("leer", "Leer en la cama", "Cálida y clara cerca tuyo, baja al fondo", "Para el día a día", "ffd8a8 ffc888*.85 ffac68*.6 ffac68*.6 ffc888*.85 ffd8a8", 90),
+    ("estudiar", "Trabajar o estudiar", "Blanca y pareja, sin sombras", "Para el día a día", "fff0e0 fff0e0 fff0e0 fff0e0 fff0e0 fff0e0", 100),
+    ("espejo", "Arreglarse", "La luz que mejor muestra la cara", "Para el día a día", "ffe4c8 ffe4c8 ffdcbc ffdcbc ffe4c8 ffe4c8", 100),
+    ("peli", "Ver una peli", "Azul muy bajo al fondo y un poco de ámbar atrás", "Para el día a día", "ff9850*.62 5040a0*.6 2c3ca8*.7 2c3ca8*.7 5040a0*.6 ff9850*.62", 80),
+    ("jugar", "Jugar en la tele", "Morado y cian con fuerza, sin encandilar", "Para el día a día", "8840f0*.8 6038f0*.8 20a0f0*.85 20a0f0*.85 c038d0*.8 e038a0*.8", 85),
+    ("video", "Videollamada", "Ilumina parejo de frente, con fondo de color", "Para el día a día", "ffe8d0 ffe8d0 8070e8*.7 8070e8*.7 ffe8d0 ffe8d0", 95),
+    ("celu", "Antes de dormir", "Ámbar bajito, sin nada de azul", "Para el día a día", "ff9448*.7 ff8038*.6 e86430*.5 e86430*.5 ff8038*.6 ff9448*.7", 70),
+    ("bano", "Levantarse de noche", "Un solo foco apenas prendido", "Para el día a día", "ff8438*.52 000001*0 000001*0 000001*0 000001*0 000001*0", 60),
+]
+SUB_ESCENAS = {"Ternura": "Colores tiernos y todo muy lento", "Noche de a dos": "Bajita y cálida, para quedarse ahí", "Para juntarse": "Con onda, pero se puede conversar",
+               "Para prenderse": "Cuando ya están todos de pie", "Con estilo": "Quietas. Cada foco tiene su color y su fuerza", "Para el día a día": "Las que sirven todos los días"}
+for _clave, _nom, _desc, _grupo, _cols, _bri in _QUIETAS:
+    _k6, _clave = _P(_cols), "es_" + _clave + "_f"
+    EFECTOS[_clave] = (_nom, "", _grupo, _desc, _k6, hacer_fijo("012345", _k6), 0.3, False)
+    COREO_DE[_clave] = ["012345", 0, 0, [list(c) for c in _k6]]
+    AJUSTE_REC[_clave] = (100, _bri)
+    FIJOS.add(_clave)
+for _clave, _nom, _desc, _grupo, _fn, _cols, _bri in ESCENAS:
+    EFECTOS["es_" + _clave] = (_nom, "", _grupo, _desc, _P(_cols), _Escena(_fn, _P(_cols)), 0.05 if _grupo == "Para prenderse" else 0.08, False)
+    AJUSTE_REC["es_" + _clave] = (100, _bri)
+    CLASE_VIVA[_nom] = (lambda f: lambda pal: _Escena(f, pal))(_fn)
+ANIMOS = {"Romántica": ["Abrazo", "Respirar juntos", "Pétalos", "Luna y piel", "Algodón de azúcar", "Vals", "Dos velas", "Susurro", "Corazón tranquilo", "Vino tinto", "Terciopelo"],
+          "Relajo": ["Domingo en la cama", "Algodón de azúcar", "Después de la chimenea", "Lluvia en la ventana", "Fiesta en la piscina", "Lámpara de lava", "Planetas", "Gota de tinta", "Vals", "Abrazo"],
+          "Amigos": [x[1] for x in ESCENAS if x[3] in ("Para juntarse", "Para prenderse")],
+          "Loca": ["Cambio de escena", "Parque de diversiones", "La ola", "Perreo suave", "Bar de neón", "Caleidoscopio", "Carrusel", "Olas que chocan", "Pinball", "Contagio", "Dominó", "Batalla"]}
+assert all(x in CLASE_VIVA for a in ANIMOS.values() for x in a)
+for _clave in ("p_despertar", "p_buenas_noches"):      # estos dos ya servían para todos los días
+    EFECTOS[_clave] = (*EFECTOS[_clave][:2], "Para el día a día", *EFECTOS[_clave][3:])
+
+
 MOVS_MIO += list(CLASE_VIVA)
 
 

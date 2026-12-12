@@ -126,5 +126,11 @@ input[type=range]::-moz-range-thumb{width:26px;height:26px;border:0;border-radiu
 @media (min-width:700px){.grid{grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}#juegos{max-width:560px}.tintas{max-width:460px}}
 @media (prefers-reduced-motion:reduce){#ahora.entra{animation:none}}
 .con-panel #sala{height:min(40vh,400px);min-height:270px}
-.cuatro{display:grid;grid-template-columns:repeat(2,1fr)}
-@media (min-width:420px){.cuatro{grid-template-columns:repeat(4,1fr)}}
+.tres{display:grid;grid-template-columns:repeat(3,1fr)}
+.accs button{padding:0 8px}
+#pedido label{display:block;font-weight:600;margin-bottom:7px}
+#pedido div{display:flex;gap:8px}
+#pedido input{flex:1;min-width:0;height:48px;padding:0 13px;border:0;border-radius:10px;background:var(--noche);font-size:16px}
+#pedido input::placeholder{color:var(--tenue)}
+#pedido button{height:48px;padding:0 18px;border-radius:10px;background:#fff;color:var(--noche);font-weight:700}
+#panel form+p{margin:12px 0 0}
