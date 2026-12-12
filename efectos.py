@@ -87,7 +87,7 @@ def k_(i):
 
 # ---------- micrófono (para los efectos con música) ----------
 class Oido:
-    def __init__(self, en_vivo=True):
+    def __init__(self, en_vivo=True, aparato=None):
         """en_vivo=False: no abre el micrófono; el navegador le pasa el sonido con alimentar()."""
         import numpy as np
         self.np = np
@@ -140,8 +140,15 @@ class Oido:
         self.b_ant, self.b_med = 0.0, 1e-4
         if en_vivo:
             import sounddevice as sd
-            self.stream = sd.InputStream(channels=1, samplerate=22050, blocksize=512, callback=self._cb)
+            self.stream = sd.InputStream(device=aparato, channels=1, samplerate=22050, blocksize=512, callback=self._cb)
             self.stream.start()
+
+    def cerrar(self):
+        try:
+            self.stream.abort()
+            self.stream.close()
+        except Exception:
+            pass
 
     def alimentar(self, muestras):
         x = self.np.asarray(muestras, dtype=self.np.float32).reshape(-1, 1)
@@ -2764,6 +2771,7 @@ def leer_ajustes():
         ESTADO["t_base"], ESTADO["t_ref"] = tiempo_efecto(), time.time()
         ESTADO["vel"] = vel
     ESTADO["brillo"] = max(0.03, min(1.0, float(a.get("brillo", 100)) / 100))
+    ESTADO["mic"] = (a.get("mic", "mac"), a.get("mic_t", 0))
     quieto = bool(a.get("quieto", False))
     if quieto != bool(ESTADO.get("quieto")):
         ESTADO["t_base"], ESTADO["t_ref"] = tiempo_efecto(), time.time()
@@ -2867,7 +2875,6 @@ async def cuidar(luz):
 
 async def vigilar_modo():
     """Lee modo.txt y cambia de efecto al instante."""
-    global OIDO
     ultimo = object()
     while True:
         leer_ajustes()
@@ -2878,18 +2885,93 @@ async def vigilar_modo():
         if m != ultimo:
             ultimo = m
             if m in EFECTOS:
-                if EFECTOS[m][7] and isinstance(OIDO, SinOido):
-                    try:
-                        OIDO = Oido()
-                        print("  🎤 micrófono encendido", flush=True)
-                    except Exception as e:
-                        print("  🎤 no pude usar el micrófono:", e, flush=True)
                 ESTADO["modo"], ESTADO["t_base"], ESTADO["t_ref"] = m, 0.0, time.time()
                 print(f"{EFECTOS[m][1]} {EFECTOS[m][0]}", flush=True)
             else:
                 ESTADO["modo"] = None
                 print("⏹ parado", flush=True)
         await asyncio.sleep(0.15)
+
+
+MIC = {"usa": None, "pedido": None}     # usa: "mac" / "iphone" (el que está sonando)   pedido: lo último que pidió la página
+
+
+def _abrir_mic(cual):
+    """Abre el micrófono pedido. Vuelve a mirar los aparatos, porque el iPhone aparece y desaparece."""
+    import sounddevice as sd
+    sd._terminate()
+    sd._initialize()
+    aparato = None
+    for n, d in enumerate(sd.query_devices()):
+        es_iphone = "iphone" in d["name"].lower() or "ipad" in d["name"].lower()
+        if d["max_input_channels"] and es_iphone == (cual == "iphone"):
+            aparato = n
+            break
+    if aparato is None:
+        raise RuntimeError("no lo encuentro")
+    return Oido(aparato=aparato)
+
+
+def _iphone_cerca():
+    """¿El Mac ve el micrófono del iPhone? (sin cortar el que está sonando)"""
+    import subprocess
+    try:
+        r = subprocess.run(["/usr/sbin/system_profiler", "SPAudioDataType"], capture_output=True, text=True, timeout=10)
+        return "iphone" in r.stdout.lower()
+    except Exception:
+        return False
+
+
+async def cuidar_mic():
+    """Prende el micrófono solo cuando hay un efecto con música. Si el iPhone falla, sigue con el del Mac."""
+    global OIDO
+    bloques, t_bloque, t_busca = -1, 0.0, 0.0
+    while True:
+        await asyncio.sleep(0.3)
+        m = ESTADO["modo"]
+        hace_falta = m in EFECTOS and EFECTOS[m][7]
+        pedido = ESTADO.get("mic", ("mac", 0))
+        abierto = not isinstance(OIDO, SinOido)
+        if abierto and not hace_falta:
+            viejo, OIDO = OIDO, SinOido()
+            await asyncio.to_thread(viejo.cerrar)
+            MIC.update(usa=None, pedido=None)
+            print("  🎤 micrófono apagado", flush=True)
+            continue
+        if not hace_falta:
+            continue
+        cual = None
+        if not abierto or pedido != MIC["pedido"]:
+            cual = pedido[0]
+        elif OIDO.n_cb != bloques:
+            bloques, t_bloque = OIDO.n_cb, time.time()
+        elif time.time() - t_bloque > 4:         # dejó de llegar sonido (se fue el iPhone, por ejemplo)
+            print(f"  🎤 dejó de sonar el micrófono ({MIC['usa']})", flush=True)
+            cual = "mac"
+            t_busca = time.time()
+        elif pedido[0] == "iphone" and MIC["usa"] == "mac" and time.time() - t_busca > 12:
+            t_busca = time.time()                # pidieron el iPhone y no estaba: cuando aparezca, me cambio solo
+            if await asyncio.to_thread(_iphone_cerca):
+                cual = "iphone"
+        if not cual:
+            continue
+        MIC["pedido"] = pedido
+        if abierto:
+            viejo, OIDO = OIDO, SinOido()
+            await asyncio.to_thread(viejo.cerrar)
+        for c in dict.fromkeys((cual, "mac")):
+            try:
+                nuevo = await asyncio.wait_for(asyncio.to_thread(_abrir_mic, c), 12)
+                OIDO, MIC["usa"] = nuevo, c
+                bloques, t_bloque = -1, time.time()
+                print(f"  🎤 escuchando por: {c}", flush=True)
+                break
+            except Exception as e:
+                print(f"  🎤 no pude usar el micrófono ({c}): {type(e).__name__} {e}", flush=True)
+                MIC["usa"] = None
+                t_busca = time.time()
+        else:
+            await asyncio.sleep(5)
 
 
 async def reporte_mic():
@@ -2902,6 +2984,7 @@ async def reporte_mic():
         if ESTADO["modo"] in EFECTOS and EFECTOS[ESTADO["modo"]][7]:
             d = estado_dj()
             d["t"] = time.time()
+            d["oye"] = MIC["usa"]
             try:
                 with open(os.path.join(AQUI, "oido.json"), "w") as f:
                     json.dump(d, f)
@@ -2916,7 +2999,7 @@ async def reporte_mic():
 
 async def main():
     luces = [Luz(n, d, i) for i, (n, d) in enumerate(CIRCULO)] + [Luz(TELE[0], TELE[1], TV)]
-    await asyncio.gather(vigilar_modo(), reporte_mic(), *(cuidar(l) for l in luces))
+    await asyncio.gather(vigilar_modo(), cuidar_mic(), reporte_mic(), *(cuidar(l) for l in luces))
 
 
 if __name__ == "__main__":

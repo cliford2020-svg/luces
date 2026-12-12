@@ -73,6 +73,11 @@ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='
 .mas{width:100%;min-height:48px;margin-top:12px;border-radius:50px;background:var(--panel);font-weight:700}
 .vacio{color:var(--bruma);padding:24px 0 60px;max-width:46ch}
 
+#oreja{margin-bottom:26px}#oreja h3{margin-top:0}
+.dos{display:grid;grid-template-columns:1fr 1fr;gap:4px;max-width:340px;padding:4px;border-radius:50px;background:var(--panel)}
+.dos button{min-height:44px;border-radius:50px;background:none;font-weight:700;color:var(--bruma)}
+.dos button[aria-pressed=true]{background:var(--arena);color:var(--tinta)}
+#orejaTxt{color:var(--bruma);font-size:15px;margin-top:9px}
 #paleta{display:grid;grid-template-columns:repeat(auto-fill,minmax(40px,1fr));gap:9px;max-width:620px}
 #paleta button{aspect-ratio:1;border-radius:50%}
 #paleta button[aria-pressed=true]{box-shadow:0 0 0 3px var(--noche),0 0 0 6px var(--espuma)}

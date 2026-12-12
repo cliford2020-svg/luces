@@ -1,6 +1,6 @@
 "use strict";
 // La página. No sabe cómo se manejan las luces: eso lo hace motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION = '8';
+const VERSION = '9';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -87,6 +87,7 @@ function pintaLista() {
       h += bloque(g, D.sub[g], variados(Object.keys(D.efectos).filter(k => D.efectos[k][2] === g)));
   }
   $('lista').innerHTML = h;
+  pintaOreja();
 }
 function pintaPestanas() {
   $('pestanas').innerHTML = [...D.categorias.map(c => c[0]), 'Favoritos', 'Crear'].map(t => `<button aria-current="${t === TAB}" data-t="${t}">${t}</button>`).join('');
@@ -129,7 +130,7 @@ function onEstado(n) {
   if (e) $('playa').style.setProperty('--ahora', e[4]);
   $('bQuieto').classList.toggle('on', !!S.quieto); $('bAuto').classList.toggle('on', !!S.auto); $('bTemp').classList.toggle('on', S.temp > 0);
   $('filaVel').classList.toggle('fija', !!(e && e[9])); $('velocidad').disabled = !!(e && e[9]);
-  pintaBarras(); pintaModos();
+  pintaBarras(); pintaModos(); pintaOreja();
   if (!MIO_LISTO && S.mio) { MIO_LISTO = true; SEL = S.mio.colores.map(aHex); MOV = S.mio.mov; pintaCrear(); }
 }
 function pintaBarras() {
@@ -161,6 +162,21 @@ function pintaModos() {
   const h = c.map(x => `<span class="chip">${x}</span>`).join('');
   if ($('modos').innerHTML !== h) $('modos').innerHTML = h;
 }
+
+// ---------- con qué micrófono escucha (solo con el Mac) ----------
+let orejaT = 0;
+function pintaOreja() {
+  const conMusica = S.actual && D.efectos[S.actual][5];
+  $('oreja').hidden = !Motor.oreja || !(TAB === 'Música' || conMusica) || !!$('buscar').value.trim();
+  if ($('oreja').hidden) return;
+  $('oreja').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.o === S.oreja));
+  const oye = S.dj && S.dj.oye, cambiando = Date.now() - orejaT < 8000;
+  $('orejaTxt').textContent = !conMusica ? (S.oreja === 'iphone' ? 'Deja el iPhone al lado del HomePod y elige un efecto de música.' : 'Elige un efecto de música para empezar a escuchar.')
+    : oye === S.oreja ? (oye === 'iphone' ? 'Escuchando por el iPhone. Déjalo al lado del HomePod.' : 'Escuchando por el Mac.')
+    : cambiando ? 'Cambiando de micrófono…'
+    : S.oreja === 'iphone' && oye === 'mac' ? 'El Mac todavía no ve el iPhone, así que escucha con el suyo. Déjalo bloqueado al lado del HomePod y se cambia solo.' : 'Esperando el micrófono…';
+}
+$('oreja').onclick = e => { const b = e.target.closest('button'); if (b) { orejaT = Date.now(); S.oreja = b.dataset.o; pintaOreja(); Motor.oreja(b.dataset.o); } };
 
 // ---------- botones de abajo ----------
 $('stop').onclick = () => Motor.parar();
