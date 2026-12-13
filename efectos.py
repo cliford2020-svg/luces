@@ -5331,7 +5331,7 @@ Ovillo|remolino|palo-rosa lila durazno
 Sin soltarse|vals|petróleo*.8 rosa crema
 
 # Cena para dos | Mesa puesta, pieza bajita
-Mesa junto a la ventana|velas|miel violeta*.6
+Mesa junto a la ventana|velas|miel frambuesa*.6
 Velas largas|velas|vainilla vino*.65
 Cena italiana|=|miel rojo*.85 verde*.8
 Cena japonesa|=|crema rojo*.85 berenjena*.8
@@ -5703,12 +5703,16 @@ class _Variante(_Escena):              # el mismo movimiento, en otro sentido y 
     def __init__(self, mov, pal, n=0, revez=False):
         super().__init__(mov, pal)
         self.vel, self.des = (1, .82, 1.2, .68, 1.34, .9, 1.1, .75, 1.27)[n % 9], n * 37.3
+        self.viva = .85 * min([math.hypot(a, b) / L for L, a, b in self.pal if L > .02] or [0])
         self.orden = [5, 4, 3, 2, 1, 0] if n % 2 else [0, 1, 2, 3, 4, 5]
         if revez and n % 4 > 1:
             self.orden = [(2, 1, 0, 5, 4, 3)[k] for k in self.orden]
 
     def __call__(self, i, t):
-        return _de_lab(self.mov(self.c, self.orden[k_(i)], max(0.0, t) * self.vel + self.des))
+        L, a, b = self.mov(self.c, self.orden[k_(i)], max(0.0, t) * self.vel + self.des)
+        viveza = math.hypot(a, b) / L if L > .02 else 1                # dos colores opuestos se mezclan en gris: se le devuelve el color
+        f = min(2.6, self.viva / max(viveza, .001)) if viveza < self.viva else 1
+        return _de_lab((L, a * f, b * f))
 
 
 def _funcional(mov):
