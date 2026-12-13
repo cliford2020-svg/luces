@@ -2009,6 +2009,9 @@ MIO = {"colores": [(255, 80, 150), (120, 80, 255), (255, 150, 60)], "mov": "Ola"
 
 
 def _fabricar_mio(colores, mov):
+    receta = leer_receta(mov)
+    if receta:
+        return fabricar_receta(receta, colores)
     if mov == "Fijo" and len(colores) == N:
         return lambda i, t: tuple(colores[k_(i)])
     if mov in CLASE_VIVA:
@@ -2022,17 +2025,23 @@ def _fabricar_mio(colores, mov):
     return hacer_fuerte("mio", colores, mov)
 
 
+def poner_mio(colores, mov):
+    firma = (tuple(colores), mov)
+    if firma != MIO["firma"]:
+        receta = leer_receta(mov)
+        MIO.update(colores=colores, mov=mov, firma=firma, receta=receta,
+                   fn=fabricar_receta(receta, list(colores)) if receta else _fabricar_mio(list(colores), mov))
+
+
 def leer_mio():
     import json
     try:
         d = json.load(open(ARCHIVO_MIO))
-        colores = [tuple(int(x) for x in c) for c in d["colores"]][:6] or MIO["colores"]
-        mov = d["mov"] if d.get("mov") in MOVS_MIO else "Ola"
+        colores = [tuple(int(x) for x in c) for c in d["colores"]][:8] or MIO["colores"]
+        mov = d["mov"] if d.get("mov") in MOVS_MIO or leer_receta(d.get("mov", "")) else "Ola"
     except Exception:
         colores, mov = MIO["colores"], MIO["mov"]
-    firma = (tuple(colores), mov)
-    if firma != MIO["firma"]:
-        MIO.update(colores=colores, mov=mov, firma=firma, fn=_fabricar_mio(list(colores), mov))
+    poner_mio(colores, mov)
 
 
 def e_mio(i, t):
@@ -5103,6 +5112,78 @@ def nv_animo(c, k, s):                  # una ola corta que sube del fondo, desc
     return _mx(_lv(_mx(c(0), c(1), _FONDO[k] / 2), .8), c(2), _ga(e - .6 - (2 - _FONDO[k]) * .45, .42))
 
 
+# ---- para la pieza ----
+def nv_eco(c, k, s):                    # un golpe de luz en la entrada que rebota hacia el fondo, cada vez más suave
+    e = s % 6.5
+    v = sum(f * _ga(e - .5 - j * 1.35 - _FONDO[k] * .38, .34) for j, f in enumerate((1, .68, .42, .22)))
+    return _mx(_lv(_mx(c(1), c(2), .5 + .5 * math.sin(s * .3 + k)), .74), c(0), min(1, v))
+
+
+def nv_acordeon(c, k, s):               # los colores se aprietan al medio y se estiran hacia las puntas
+    d = abs(k - 2.5) / 2.5
+    x = d * (1.15 + .85 * math.sin(s * .62)) + .25 * math.sin(s * .27)
+    return _lv(_fila(lambda j: c((0, 1, 2, 1)[int(j) % 4]), x * 1.25), .84 + .16 * math.cos(x * 3))
+
+
+def nv_metronomo(c, k, s):              # tic a un lado, tac al otro
+    n, e = divmod(s / 1.9, 1)
+    v = math.exp(-e * 2.4) * suave(e / .12)
+    return _mx(_lv(c(2), .78), c(_lado(k)), v if _lado(k) == int(n) % 2 else .22 * v)
+
+
+def nv_pingpong(c, k, s):               # una luz va y viene; cada vez que rebota cambia de color
+    n, e = divmod(s / 3.1, 1)
+    x = 5 * e if int(n) % 2 == 0 else 5 - 5 * e
+    return _mx(_lv(c(2), .74), c(int(n) % 2), _ga(k - x, .72) + .3 * _ga(k - x, 1.5))
+
+
+def nv_zigzag(c, k, s):                 # salta de un lado al otro mientras avanza hacia el fondo
+    orden = (0, 5, 1, 4, 2, 3)
+    d = (s * 1.15 - orden.index(k)) % 6
+    return _mx(_lv(_mx(c(1), c(2), orden.index(k) / 5), .8), c(0), math.exp(-d * .8) * suave((6 - d) / 1.1))
+
+
+def nv_temblor(c, k, s):                # vibra finito, como electricidad contenida
+    v = _ru(k * 3 + 1, s * 2.4) * .6 + _ru(k * 3 + 2, s * 1.1) * .4
+    return _lv(_mx(_mx(c(0), c(1), suave(v * 1.7 - .35)), c(2), suave(_ru(k + 70, s / 3) * 2 - 1)), .76 + .24 * v)
+
+
+def nv_puntitos(c, k, s):               # puntos de dos colores que brotan en cualquier foco
+    col = _lv(c(2), .72)
+    for j in range(2):
+        q, f = divmod(s / (2.6 + j * .9) + _az(k, j, 61) * 3, 1)
+        col = _mx(col, c(j), math.sin(math.pi * min(1, f * 1.3)) ** 2 * (_az(k, q, j) > .52) if f < .77 else 0)
+    return col
+
+
+def nv_domino(c, k, s):                 # caen de a uno, se quedan, y se paran en orden contrario con otro color
+    n, e = divmod(s, 11)
+    n = int(n)
+    v = suave((e - .5 - k * .62) / .8)
+    w = suave((e - 5.8 - (5 - k) * .62) / .8)
+    return _mx(c(n), c(n + 1), v) if w <= 0 else _lv(c(n + 1), 1 - .4 * math.sin(math.pi * min(1, w)))
+
+
+def nv_espiral(c, k, s):                # una tira de colores que corre por toda la pieza
+    return _fila(lambda j: c(int(j) % 3), k * .5 - s * .38)
+
+
+def nv_lupa(c, k, s):                   # una zona grande y clara que crece y se achica mientras se pasea
+    x, an = 2.5 + 2.4 * math.sin(s * .33), 1.15 + .75 * math.sin(s * .8)
+    g = _ga(k - x, an)
+    return _mx(_lv(c(0), .78), _mx(c(1), c(2), g), suave(g * 1.4))
+
+
+def nv_tejido(c, k, s):                 # dos hebras que se cruzan por arriba y por abajo
+    a, b = .5 + .5 * math.sin(s * .7 + k * 1.2), .5 + .5 * math.sin(s * .7 - k * 1.2 + 1.5)
+    return _lv(_mx(_mx(c(2), c(0), a ** 1.5), c(1), b ** 1.5 * (1 if int(k + s * .22) % 2 else .5)), .8 + .2 * max(a, b))
+
+
+def nv_deriva(c, k, s):                 # todo flota: cada foco cambia tan lento que no se nota cuándo
+    x = 1.5 + 1.3 * math.sin(s * .13 + k * .42) + .7 * math.sin(s * .21 - _FONDO[k] * .8) + .4 * _ru(k + 5, s / 6)
+    return _lv(_fila(lambda j: c(int(j) % 3), x), .82 + .18 * _ru(k + 15, s / 4))
+
+
 LISTA_500 = """
 # Mañanas | Para partir el día con luz y sin apuro
 Café recién hecho|=|crema caramelo terracota*.85
@@ -5650,6 +5731,548 @@ Karaoke a las cuatro|opuestas|índigo violeta chicle
 Pista vacía|cometa|violeta verde calipso
 Ácido suave|neon_noche|lima turquesa violeta fucsia
 """
+LISTA_PIEZA = """
+# Fijas para dos | Quietas, para pololear sin distraerse
+Tú y yo|=|rosa rosa*.9 lila lila*.8 celeste*.9 celeste
+Contigo|=|coral rosa*.9 orquídea*.85
+Te quiero|=|rosa rosado coral coral rosado rosa
+Te amo|=|rojo*.95 rosa durazno
+Pololos|=|chicle lila celeste*.9
+Dos años contigo|=|miel miel*.9 rosa rosa*.9 violeta*.9 violeta*.85
+Mi persona|=|durazno lavanda rosado
+Nosotros|=|miel coral frambuesa violeta*.9 azul*.9 celeste
+Cada uno su lado|=|azul*.9 violeta*.85 rosa rosa violeta*.85 azul*.9
+Tu lado, mi lado|=|turquesa turquesa*.85 celeste*.8 rosa*.8 coral*.85 coral
+Media naranja|=|naranjo naranjo*.9 naranjo*.9 turquesa*.85 naranjo*.9 naranjo
+Dulce|=|chicle rosado crema
+Coqueta|=|fucsia*.95 rosado lila*.9
+Para besarse|=|frambuesa rosa*.9 vino*.8
+Para mirarse|=|durazno durazno*.9 rosado rosado durazno*.9 crema
+Para conversar hasta tarde|=|miel durazno violeta*.8 índigo*.8 durazno miel
+Para regalonear|=|salmón rosado lavanda*.9
+Para pedir perdón|=|celeste*.9 celeste*.85 rosado rosa lila*.9 lila
+Para una sorpresa|=|dorado rosa dorado dorado rosa dorado
+Para quedarse|=|ámbar ámbar*.85 rosa*.85 uva*.8 uva*.8 rosa*.85
+Noviembre contigo|=|lila menta rosado
+Agosto contigo|=|celeste azul*.9 miel
+Febrero contigo|=|coral miel turquesa*.9
+Chaqueta prestada|=|acero*.9 índigo*.8 durazno
+Polerón tuyo|=|violeta*.85 lavanda crema*.9
+Foto en el espejo|=|rosado fucsia*.85 celeste
+Selfie de los dos|=|crema rosado*.95 violeta*.85
+Mesa del fondo|=|nada vino*.8 ámbar ámbar*.85 rubí*.8 vino*.8
+Cartas guardadas|=|palo-rosa crema*.9 terracota*.85
+Pulsera igual|=|turquesa lila turquesa rosa turquesa lila
+Anillo de plata|=|luna lavanda rosa*.85
+Beso en la frente|=|hueso rosado durazno*.9
+Beso de buenas noches|=|lila*.85 rosa*.8 índigo*.8
+Beso con chicle|=|chicle menta chicle chicle menta chicle
+Pelea de cosquillas|=|limón rosa celeste limón rosa celeste
+Amor de verano|=|turquesa coral miel
+Amor de invierno|=|celeste luna rosa
+Amor eterno|=|rubí*.95 dorado rosa
+Pacto de meñique|=|lila rosa lila lila coral lila
+Corazón violeta|=|violeta orquídea rosa rosa orquídea violeta
+Corazón azul|=|azul celeste lila lila celeste azul
+Corazón verde|=|esmeralda menta rosado rosado menta esmeralda
+
+# Rojos y rosados | Del rosa más suave al vino más hondo
+Rosa antigua|=|palo-rosa rosa vino*.8
+Rosa neón|=|fucsia chicle violeta*.85
+Rosa eléctrica|=|fucsia fucsia*.9 azul*.85
+Rosa y oro|=|rosa dorado rosado
+Rosa y menta|=|rosa menta*.9 rosado
+Rosa y cielo|=|rosado cielo lila
+Rosa y noche|=|rosa uva*.8 marino*.8
+Rosa con rojo|=|chicle rojo rosa
+Rojo y oro|=|rojo dorado rojo rojo dorado rojo
+Rojo y lila|=|rojo lila lila*.9 rojo*.9 lila rojo
+Rojo y turquesa|=|rojo turquesa*.85 rojo*.85 turquesa*.85 rojo turquesa
+Rojo y rosado|=|rojo rosado rojo*.9 rosado rojo rosado
+Rojo en el fondo|=|rosado rosa*.85 rojo
+Vino y durazno|=|vino durazno vino*.85
+Vino y lila|=|vino*.9 lila uva*.85
+Frambuesas|=|frambuesa cereza*.9 rosa
+Granada|=|rubí frambuesa*.9 naranjo*.9
+Coral y vino|=|coral vino*.85 coral*.9 vino*.85 coral vino*.85
+Coral y azul|=|coral lila*.9 azul*.9
+Flamencos|=|chicle coral turquesa*.85
+Labios rojos|=|crema rojo rosado
+Chocolate y rosa|=|canela rosa ladrillo*.8
+Chicle y uva|=|chicle uva*.85 chicle*.9 uva*.85 chicle uva*.85
+Magenta puro|=|magenta magenta*.9 violeta
+
+# Flores para ti | Un ramo distinto cada día
+Tulipanes|=|rojo amarillo rosa esmeralda*.8 naranjo rosado
+Orquídea blanca|=|marfil rosado*.9 orquídea
+Lirios|=|crema lila esmeralda*.8
+Violetas|=|violeta lavanda verde*.75
+Margaritas|=|marfil amarillo marfil marfil verde*.8 marfil
+Hortensias|=|celeste lavanda rosado
+Girasol y cielo|=|amarillo naranjo*.9 celeste*.9
+Amapolas|=|rojo rojo*.9 musgo*.85
+Jazmín de noche|=|marfil menta*.85 índigo*.8
+Magnolia|=|rosado crema orquídea*.9
+Copihue|=|frambuesa rojo esmeralda*.8
+Camelias|=|rosa crema esmeralda*.8 rosa crema rosa
+Glicinas|=|lavanda violeta*.9 menta*.85
+Clavel|=|coral rosado verde*.8
+Loto|=|turquesa*.9 rosa crema
+Nomeolvides|=|celeste cielo miel
+Ramo del supermercado|=|naranjo rosa lila verde*.8 amarillo chicle
+Flor de cerezo|=|rosado rosado*.85 marfil rosa canela*.8 rosado
+Cactus con flor|=|esmeralda esmeralda*.85 fucsia
+Suculentas|=|jade palo-rosa menta
+
+# Coqueteo | Con movimiento y harta chispa
+Me estás mirando|dialogo|rosa celeste violeta
+Guiño|bichitos|fucsia violeta crema
+Te pillé|eco|coral lila uva
+Sube y baja|acordeon|rosa violeta miel
+Acércate|encuentro|violeta turquesa rosa
+Más cerca|acordeon|coral frambuesa miel
+Juego de miradas|metronomo|fucsia turquesa índigo
+Chiste interno|pingpong|limón rosa violeta
+Baile en la cama|zigzag|rosa turquesa lila
+Cosas que no te digo|susurro|índigo violeta rosa
+Nervios|temblor|rosa coral violeta
+Casi casi|encuentro|miel rosa esmeralda
+Primer mensaje del día|eco|miel rosado celeste
+Visto|dos_ritmos|turquesa violeta rosado
+Escribiendo|puntitos|celeste lila índigo
+Risa contagiosa|domino|rosa limón violeta
+Se te nota|abanico|rosa coral miel
+Dime que sí|latido|violeta*.8 fucsia miel
+Vuelta de carnero|espiral|chicle miel turquesa
+Media luna y tú|lupa|índigo lila rosa
+
+# Regalonear | Para estar tirados en la cama
+Bajo el plumón|solape|rosa violeta durazno
+Un capítulo más|dos_ritmos|violeta coral azul
+Piernas enredadas|tejido|rosa miel violeta
+Cinco minutos más|pestanas|celeste lila rosa
+Cabeza en tu pecho|acordeon|durazno*.9 rosa lila
+Dedos en el pelo|zigzag|miel durazno rosa
+Cama tibia|lupa|canela rosa crema
+Todo el día acostados|deriva|rosado celeste miel
+Nube para dos|nube|rosa cielo lila
+Masaje|diagonal|violeta rosa crema
+Respira conmigo|aire5060|frambuesa coral crema
+Olor a ti|deriva|violeta miel rosa
+Manta roja|tejido|rojo coral miel
+Manta azul|tejido|azul celeste lila
+Almohadas en el suelo|relevo|lila coral menta
+Siesta abrazados|fondo_respira|lila*.9 rosa miel
+Te tapo|abanico|índigo lila crema
+Sueño compartido|deriva|índigo rosa turquesa
+Mimos|gota|rosa lila crema
+Oso de peluche|candil|caramelo rosa crema
+Silencio rico|marea|lavanda rosado menta
+Aquí me quedo|semillas|violeta rosa miel
+
+# A distancia | Cuando cada uno está en su pieza
+Te echo de menos|respuesta|miel azul rosa
+Videollamada larga|=|crema crema*.9 violeta*.85 rosa*.85 crema*.9 crema
+Dos ciudades|metronomo|miel celeste índigo
+Misma luna|luna_pasa|violeta azul crema
+Te mando un abrazo|cinta|azul rosa miel
+Cuenta los días|semillas|marino fucsia miel
+Aeropuerto|autos|índigo coral hielo
+Bus de vuelta|tren|violeta índigo rosa miel
+Llegaste|ascenso|azul rosa dorado
+Audio de tres minutos|cuerda|rosa turquesa violeta
+Buenos días a lo lejos|respuesta|crema coral celeste
+Buenas noches a lo lejos|respuesta|violeta miel celeste
+Mapa|puntitos|rosa turquesa marino
+Juntos en diez días|domino|violeta rosa celeste
+Carta en el velador|=|nada nada nada nada crema rosa*.75
+Tu foto al lado|=|nada rosado nada nada celeste*.8 nada
+
+# En penumbra | Oscuritas, con un color que manda
+Secretos|=|violeta*.8 vino*.75 rosa*.9
+Cortina cerrada|=|rubí*.85 berenjena*.75 rubí*.8
+Humo rosado|deriva|uva rosa violeta
+Solo una vela roja|=|nada nada nada rojo nada nada
+Rojo a tu lado|=|rojo nada nada nada nada rosa*.8
+Violeta a tu lado|=|violeta violeta*.7 nada nada nada magenta
+Azul y rosa en penumbra|=|azul*.85 nada rosa nada azul*.85 rosa
+Dos brasas|=|nada brasa nada nada coral nada
+Fondo rojo|=|nada vino*.7 rojo rojo vino*.7 nada
+Fondo violeta|=|nada uva*.7 violeta violeta uva*.7 nada
+Fondo rosa|=|nada nada fucsia fucsia nada nada
+Debajo de la cama|=|azul*.7 fucsia azul*.7 azul*.7 fucsia azul*.7
+Motel de película|=|fucsia rojo*.85 turquesa*.85
+Suite|=|ámbar*.9 vino*.8 violeta*.85
+Hotel en la playa|=|turquesa*.85 índigo*.8 miel*.9
+Champaña a oscuras|puntitos|miel rosa vino
+Piel y sombra|lupa|vino coral miel
+Terciopelo verde|terciopelo|petróleo*.8 esmeralda miel
+Luna en la espalda|luna_pasa|vino uva luna
+Reloj a las tres|ronda|violeta vino azul
+Lento|deriva|vino naranjo violeta
+Muy lento|marea|uva frambuesa miel
+Susurros violetas|susurro|uva*.8 índigo*.8 chicle
+Tu silueta|abanico|berenjena frambuesa naranjo
+Nadie más|una_respira|fucsia violeta índigo
+Último beso|encuentro|rojo violeta marino
+
+# Dos colores | Quietas, un contraste que se nota al tiro
+Azul y naranjo|=|azul naranjo azul azul naranjo azul
+Violeta y miel|=|violeta violeta*.9 miel
+Turquesa y coral|=|turquesa turquesa*.9 coral
+Verde y fucsia|=|verde fucsia verde*.85 verde*.85 fucsia verde
+Lila y limón|=|lila limón*.9 lila
+Celeste y rojo|=|celeste celeste*.9 rojo
+Menta y violeta|=|menta menta*.9 violeta
+Durazno y azul|=|durazno durazno*.9 azul
+Rosa y petróleo|=|rosa petróleo*.9 rosa rosa petróleo*.9 rosa
+Amarillo y uva|=|amarillo amarillo*.9 uva*.9
+Hielo y fuego|=|hielo hielo*.9 celeste*.9 rojo naranjo*.9 naranjo
+Mitad lila, mitad menta|=|lila lila lila menta menta menta
+Mitad roja, mitad azul|=|rojo rojo rojo azul azul azul
+Mitad rosa, mitad turquesa|=|rosa rosa rosa turquesa turquesa turquesa
+Mitad miel, mitad índigo|=|miel miel miel índigo índigo índigo
+Mitad verde, mitad violeta|=|verde verde verde violeta violeta violeta
+Mitad coral, mitad celeste|=|coral coral coral celeste celeste celeste
+Ajedrez rosa|=|rosa índigo*.8 rosa índigo*.8 rosa índigo*.8
+Ajedrez verde|=|lima petróleo*.8 lima petróleo*.8 lima petróleo*.8
+Ajedrez naranjo|=|naranjo violeta*.8 naranjo violeta*.8 naranjo violeta*.8
+Ajedrez celeste|=|celeste magenta*.85 celeste magenta*.85 celeste magenta*.85
+Fondo amarillo|=|violeta*.9 magenta*.9 amarillo
+Fondo turquesa|=|coral naranjo*.9 turquesa
+Fondo lima|=|azul*.9 petróleo*.9 lima
+Fondo coral|=|celeste*.9 azul*.85 coral
+Un solo acento rojo|=|celeste celeste rojo celeste celeste celeste
+Un solo acento rosa|=|esmeralda esmeralda esmeralda rosa esmeralda esmeralda
+Un solo acento limón|=|violeta limón violeta violeta violeta violeta
+
+# Pastel | Suavecitas, sin ser fomes
+Macarrones|=|rosado menta lavanda
+Helado de frutilla|=|rosado crema rosado rosado marfil rosa
+Algodón de dulce|=|cielo rosado cielo rosado cielo rosado
+Unicornio|=|rosado lavanda cielo menta crema chicle
+Pastel de limón|=|limón*.95 marfil limón*.9 marfil menta menta
+Pastel y noche|=|rosado lavanda*.9 índigo*.85
+Malvavisco|=|rosado marfil rosado*.9 cielo marfil cielo*.9
+Sorbete|=|salmón salmón limón*.9 limón*.9 menta menta
+Conejito|=|marfil rosado lila*.9
+Pañuelo de seda|=|agua lila durazno
+Brisa|=|agua hueso cielo
+Sueño de algodón|=|lavanda crema rosado rosado cielo lavanda
+Perlas|=|marfil luna rosado
+Manzanilla|=|marfil limón*.9 menta*.9
+Cielo de porcelana|=|cielo marfil lavanda
+Lavanda y crema|=|lavanda crema lavanda*.9 lavanda*.9 crema lavanda
+Menta y crema|=|menta crema agua
+Durazno y cielo|=|durazno cielo durazno*.9
+Pastel tropical|=|salmón agua limón*.9
+Galleta de vainilla|=|vainilla hueso palo-rosa
+Nube con sol|=|cielo crema miel
+Papel de carta|=|crema palo-rosa luna
+Pijama rayado|=|cielo marfil cielo marfil cielo marfil
+Cuento antes de dormir|=|lavanda*.9 miel*.9 celeste*.85
+
+# Oscuras y elegantes | Profundas, con la luz justa
+Noche de ópera|=|rubí*.9 dorado*.85 berenjena*.8
+Tinta|=|azul*.85 celeste*.85 nada azul*.85 violeta*.8 nada
+Ónix y oro|=|miel nada medianoche*.8 medianoche*.8 nada miel
+Esmeralda profunda|=|esmeralda*.9 petróleo*.8 miel*.8
+Zafiro|=|cobalto*.95 marino*.8 celeste*.85
+Amatista|=|violeta*.9 uva*.8 orquídea*.9
+Rubí en la sombra|=|rubí*.95 vino*.75 uva*.75
+Biblioteca secreta|=|caramelo*.9 ladrillo*.75 esmeralda*.75
+Whisky|=|ámbar*.95 canela*.85 vino*.75
+Cuero|=|terracota*.85 canela*.8 ámbar*.85
+Habano|=|canela*.9 oliva*.75 ámbar*.85
+Bosque negro|=|musgo*.9 petróleo*.75 cereza*.85
+Medianoche en Viena|=|índigo*.85 dorado*.85 azul*.8
+Teatro vacío|=|nada rubí*.85 crema rubí*.85 nada nada
+Sombra y celeste|=|nada celeste*.85 nada nada nada hielo
+Sombra y magenta|=|magenta nada nada violeta*.75 nada magenta*.85
+Sombra y verde|=|nada nada esmeralda nada jade*.8 nada
+Sombra y ámbar|=|nada ámbar nada nada ámbar nada
+Museo de noche|=|crema nada índigo*.8 crema nada índigo*.8
+Pantera|=|violeta*.8 nada esmeralda*.85 esmeralda*.85 nada violeta*.8
+Murciélago|=|naranjo*.9 uva*.75 nada nada uva*.75 violeta*.85
+Gótica|=|rubí*.9 nada violeta*.8 violeta*.8 nada rubí*.9
+Luna y terciopelo|=|luna*.9 vino*.75 violeta*.8
+Azul casi negro|=|azul*.8 nada azul*.75 marino*.75 nada celeste*.8
+
+# Dulces y frutas | Colores que dan hambre
+Frutillas con crema|=|rojo crema rosa
+Maracuyá|=|amarillo violeta*.85 amarillo naranjo violeta*.85 naranjo
+Arándanos|=|índigo*.9 violeta lavanda
+Kiwi|=|lima crema verde*.9 lima canela*.85 verde*.9
+Piña colada|=|limón limón*.9 marfil turquesa*.9 marfil limón
+Papaya|=|naranjo coral lima*.9
+Uvas verdes|=|pera lima*.9 uva*.85
+Higos|=|uva*.9 palo-rosa musgo*.85
+Pomelo|=|salmón coral limón
+Ciruela|=|violeta*.9 vino*.9 miel
+Manzana confitada|=|rojo*.95 caramelo verde*.85
+Gomitas|=|rojo limón verde naranjo chicle celeste
+Algodón y frutilla|=|cielo rosa rojo
+Donas|=|chicle canela celeste
+Chupete de mora|=|azul magenta violeta
+Paleta de tres sabores|=|rojo rojo crema crema azul azul
+Brownie con helado|=|ladrillo*.85 ladrillo*.85 marfil marfil rosa ladrillo*.85
+Torta de terciopelo|=|rubí crema rubí rubí crema rubí
+Cereal de colores|=|amarillo celeste rosa verde naranjo violeta
+Limón y arándano|=|limón violeta azul*.9
+Durazno en almíbar|=|durazno miel naranjo
+Coco y lima|=|marfil lima menta
+Chirimoya|=|marfil verde*.85 limón*.9
+Mora y menta|=|uva*.9 menta magenta*.9
+
+# Piedras y joyas | Cada una con su brillo
+Ópalo|=|agua rosado lima*.9 lavanda cielo durazno
+Cuarzo rosa|=|rosado palo-rosa marfil
+Aguamarina|=|agua celeste marfil
+Lapislázuli|=|cobalto azul*.9 dorado
+Turmalina|=|rosa rosa*.9 verde
+Jade y oro|=|jade esmeralda*.85 dorado
+Ámbar antiguo|=|ámbar miel ladrillo*.85
+Topacio|=|miel celeste*.9 azul*.9
+Piedra de luna|=|luna lavanda*.9 celeste*.85
+Granate|=|rubí*.95 violeta*.8 rubí*.9 ámbar*.85 violeta*.8 rubí*.95
+Citrino|=|limón miel*.95 terracota*.85
+Malaquita|=|esmeralda menta petróleo*.85
+Perla negra|=|acero*.9 violeta*.8 agua*.85
+Obsidiana arcoíris|=|violeta*.85 nada turquesa*.85 fucsia*.85 nada miel*.85
+Coral rojo|=|rojo coral turquesa*.85
+Diamante azul|=|hielo azul hielo hielo azul hielo
+Oro rosa|=|palo-rosa palo-rosa miel rosado miel coral
+Plata|=|luna hielo acero*.85
+
+# Ciudades quietas | Un lugar en seis focos
+Tokio de noche|=|fucsia turquesa violeta*.85 azul*.85 rojo celeste
+Miami de noche|=|chicle turquesa naranjo turquesa*.9 chicle violeta
+La Habana|=|turquesa amarillo coral rosa verde*.9 naranjo
+Las Vegas|=|rojo dorado fucsia violeta dorado azul
+Berlín|=|verde nada magenta nada azul nada
+Estocolmo|=|celeste amarillo celeste*.9 celeste*.9 amarillo celeste
+Río de Janeiro|=|verde amarillo azul
+Buenos Aires|=|celeste marfil celeste celeste marfil dorado
+Ciudad de México|=|fucsia naranjo verde violeta amarillo rojo
+Estambul|=|petróleo*.9 dorado rubí*.85
+Seúl|=|lavanda chicle azul
+Bombay|=|dorado fucsia verde*.9 violeta naranjo magenta
+El Cairo|=|arena miel índigo*.85
+Islandia|=|menta petróleo*.9 violeta*.85
+Hawái quieto|=|coral lima turquesa
+Atacama|=|terracota durazno lila*.9 violeta*.85 azul*.85 terracota
+Chiloé|=|rojo*.9 acero musgo*.9 amarillo*.9 celeste*.9 naranjo*.9
+Patagonia|=|cielo esmeralda*.85 marfil
+Pucón|=|azul*.9 esmeralda*.9 naranjo
+Viña en verano|=|celeste arena coral
+Torres del Paine|=|luna rosado petróleo*.85
+Nueva Orleans|=|violeta dorado verde violeta dorado verde
+Bangkok|=|dorado magenta turquesa
+Ámsterdam|=|naranjo azul*.85 rojo
+
+# Neón quieto | Fuertes, sin que se mueva nada
+Neón arcade|=|fucsia amarillo turquesa
+Neón tropical|=|lima fucsia naranjo
+Neón océano|=|turquesa azul magenta
+Neón ácido|=|limón verde magenta
+Neón dulce|=|chicle celeste limón*.9
+Neón rojo y cian|=|rojo calipso rojo calipso rojo calipso
+Neón ultravioleta|=|violeta magenta azul
+Neón eléctrico|=|azul turquesa limón
+Neón sunset|=|naranjo fucsia violeta*.95
+Neón pantano|=|verde lima violeta
+Neón sirena|=|turquesa violeta rosa
+Neón de noche larga|=|azul fucsia azul azul fucsia azul
+Neón y blanco|=|marfil fucsia turquesa
+Neón cereza|=|rojo magenta rosa
+Neón planeta|=|naranjo turquesa uva*.9
+Neón láser|=|verde azul verde verde rojo verde
+Neón cómic|=|amarillo azul rojo azul amarillo rojo
+Neón hielo|=|hielo turquesa violeta
+Neón fogata|=|rojo naranjo amarillo
+Neón invertido|=|violeta*.9 verde naranjo
+
+# Pieza aesthetic | Para que la pieza se vea como de foto
+Pieza de pinterest|=|crema rosado*.9 miel
+Pieza de tumblr|=|violeta azul*.9 rosa
+Pieza soft|=|rosado crema lavanda crema rosado crema
+Pieza indie|=|naranjo verde*.9 violeta*.9
+Pieza grunge|=|oliva vino*.85 violeta*.8
+Pieza dark academia|=|caramelo esmeralda*.8 vino*.8
+Pieza light academia|=|hueso marfil menta*.85 caramelo*.9 hueso marfil
+Pieza coquette|=|rosado marfil rosa rosado marfil palo-rosa
+Pieza cottage|=|verde*.9 vainilla rosado
+Pieza y2k|=|chicle luna calipso
+Pieza vintage|=|caramelo petróleo*.85 ladrillo*.9
+Pieza boho|=|terracota miel esmeralda*.85
+Pieza minimalista|=|marfil marfil*.85 durazno*.8
+Pieza japonesa|=|crema musgo*.85 rojo*.8
+Pieza coreana|=|crema durazno*.9 lavanda
+Pieza galáctica|=|violeta magenta azul turquesa magenta*.9 violeta
+Pieza de sirena|=|agua lavanda turquesa
+Pieza de bruja|=|verde*.85 violeta*.85 naranjo
+Pieza de hada|bichitos|esmeralda lavanda rosado
+Pieza de artista|relevo|amarillo rosa azul turquesa
+Luces de hadas|guirnalda|miel menta rosa lila
+Tira led lenta|espiral|fucsia azul turquesa
+Tira led pastel|espiral|rosado cielo lavanda
+Tira led atardecer|espiral|naranjo rosa violeta
+Lámpara de sol|lupa|rosa naranjo miel
+Lámpara de burbujas|burbujas|fucsia naranjo amarillo
+Lámpara de medusas|medusas|violeta turquesa rosa crema
+Lámpara de galaxia|deriva|violeta azul rosa
+Proyector de estrellas|puntitos|violeta turquesa marino
+Proyector de olas|acordeon|azul turquesa menta
+Letrero con tu nombre|=|nada violeta*.7 chicle turquesa violeta*.7 nada
+Espejo con ampolletas|=|crema crema marfil marfil crema crema
+Pared de discos|temblor|naranjo turquesa rojo
+
+# En tu pieza | Un modo para cada cosa que haces ahí
+Maquillarse de noche|=|marfil marfil rosa*.85 rosa*.85 marfil marfil
+Skincare|=|marfil menta*.9 cielo
+Hacer tiktoks|=|marfil fucsia*.9 azul*.9
+Cantar frente al espejo|metronomo|rosa violeta miel
+Bailar sin que te vean|zigzag|fucsia azul limón
+Escuchar un disco entero|deriva|naranjo violeta turquesa
+Llorar un rato|llovizna|azul lila celeste
+Escribir en el diario|=|miel lila*.8 índigo*.8
+Leer bajo la frazada|lectura|hueso rosa violeta
+Leer fantasía|lectura|crema violeta turquesa
+Pintarse las uñas|=|marfil rosa marfil marfil coral marfil
+Probar peinados|=|marfil marfil*.9 celeste*.85 rosa*.85 marfil*.9 marfil
+Jugar en el celular|=|azul*.9 violeta*.9 verde*.9
+Jugar toda la noche|tejido|azul violeta fucsia
+Armar un puzzle|=|marfil marfil celeste*.9
+Dibujar de noche|=|marfil naranjo*.85 índigo*.8
+Meditar|aire6060|índigo turquesa crema
+Calmar la ansiedad|aire4060|celeste menta rosado
+No pensar en nada|deriva|azul menta lavanda
+Amigos en la pieza|domino|chicle limón celeste
+Pijamada|puntitos|rosa celeste violeta
+Contar historias de miedo|temblor|rojo uva verde
+Ver anime|=|chicle azul*.9 naranjo*.9
+Ver una de terror|=|rojo*.8 nada verde*.75 verde*.75 nada rojo*.8
+Ver una romántica|=|rosa*.8 vino*.7 celeste*.8 celeste*.8 vino*.7 rosa*.8
+Estudiar sin sueño|trabajo|hielo azul turquesa
+Estudiar con música|trabajo|crema violeta fucsia
+Estudiar con calma|trabajo|crema menta celeste
+Mala noche|=|azul*.85 acero*.8 violeta*.8
+Noche de gala para ti|semillas|uva fucsia dorado
+
+# Hipnóticas | Para quedarse mirando el techo
+Espiral violeta|espiral|violeta turquesa magenta
+Espiral de fuego|espiral|rojo miel fucsia
+Espiral verde|espiral|esmeralda limón violeta
+Metrónomo rojo|metronomo|rojo azul uva
+Metrónomo menta|metronomo|menta coral petróleo
+Acordeón azul|acordeon|azul calipso lila
+Acordeón de oro|acordeon|ladrillo dorado rosa
+Eco turquesa|eco|turquesa azul índigo
+Eco rosado|eco|chicle naranjo violeta
+Eco en la montaña|eco|menta lavanda petróleo
+Zigzag|zigzag|amarillo fucsia azul
+Zigzag de hielo|zigzag|celeste hielo violeta
+Tejido de colores|tejido|rojo turquesa amarillo
+Tejido de noche|tejido|índigo magenta calipso
+Dominó lento|domino|naranjo azul rosa
+Dominó verde|domino|esmeralda limón turquesa
+Lupa|lupa|azul turquesa limón
+Lupa roja|lupa|violeta rojo miel
+A la deriva|deriva|turquesa violeta miel
+Flotar en el espacio|deriva|azul magenta índigo
+Puntitos de luz|puntitos|turquesa fucsia índigo
+Ping pong en cámara lenta|pingpong|turquesa naranjo violeta
+Ping pong de noche|pingpong|rosa celeste marino
+Electricidad|temblor|calipso violeta azul
+Cuerda de violín|cuerda|violeta turquesa naranjo
+Láser cruzado|cruce|turquesa fucsia violeta
+Cien espejos|espejo|turquesa rosa limón
+Olas de pintura|cinta|fucsia turquesa amarillo
+Molino|remolino|rojo azul limón
+Tornasol azul|tornasol|turquesa violeta rosa
+Marea roja|marea|rojo violeta naranjo
+Péndulo|balanza|turquesa rosa violeta
+Sombra que pasa|telon|turquesa violeta naranjo
+Cometa verde|cometa|violeta limón verde
+
+# Cielos quietos | Un pedazo de cielo en tu techo
+Amanecer en la cordillera|=|durazno rosado celeste*.9
+Cielo de tormenta|=|acero violeta*.8 limón*.8
+Cielo de verano a las nueve|=|coral naranjo*.9 rosa lila*.9 celeste*.9 azul*.85
+Cielo rosado de invierno|=|rosa lavanda celeste
+Cielo verde|=|menta verde violeta*.9
+Cielo rojo|=|rojo*.95 naranjo magenta*.85
+Cielo de Marte|=|terracota durazno celeste*.85
+Cielo de Júpiter|=|caramelo crema ladrillo terracota crema caramelo
+Arcoíris quieto|=|rojo naranjo amarillo verde azul violeta
+Arcoíris al revés|=|violeta azul turquesa limón naranjo fucsia
+Media noche con luna|=|índigo*.85 índigo*.8 luna marino*.8 índigo*.8 índigo*.85
+Sol de medianoche|=|azul*.9 azul*.9 miel naranjo azul*.9 celeste*.85
+Eclipse total|=|nada miel naranjo naranjo miel nada
+Vía láctea quieta|=|índigo*.85 violeta*.85 orquídea luna*.9 violeta*.85 índigo*.85
+Aurora quieta|=|menta esmeralda*.9 turquesa violeta*.9 magenta*.85 verde
+Horizonte|=|azul*.9 celeste naranjo
+Atardecer en lila|=|lila rosa naranjo
+Atardecer en verde|=|limón coral jade*.9
+Neblina de la mañana|=|luna menta*.85 crema
+Luna de sangre|=|vino*.85 rojo naranjo*.9 rojo vino*.85 vino*.8
+
+# Promesas | Quietas, cada una con algo que decir
+Siempre|=|rosa dorado violeta*.85
+Nunca te vayas|=|azul*.85 violeta coral
+Solo tú|=|nada nada rosa nada nada rosado*.8
+Para toda la vida|=|rubí dorado marfil rubí dorado marfil
+Nuestro secreto|=|nada violeta nada chicle nada violeta
+Lo nuestro|=|turquesa miel rosa rosa miel turquesa
+Juntos es mejor|=|lima turquesa*.9 rosa
+Mi lugar favorito|=|menta menta rosa rosa vainilla vainilla
+Eres mi casa|=|miel terracota rosa*.9
+Te espero|=|índigo*.85 índigo*.8 celeste celeste*.9 durazno durazno*.9
+Volví|=|dorado dorado*.9 coral turquesa*.9 celeste*.9 dorado
+Me haces bien|=|menta amarillo*.9 rosado
+Me vuelves loca, me vuelves loco|=|rojo turquesa fucsia azul naranjo magenta
+Sin miedo|=|violeta coral dorado
+Con todo|=|rojo fucsia miel
+De a poquito|=|rosado*.85 rosado rosa rosa rosado rosado*.85
+Hasta la luna|=|índigo*.85 lavanda luna
+Y de vuelta|=|luna lavanda*.9 índigo*.85
+Prometido|=|verde*.9 dorado rosa
+Tu color favorito y el mío|=|azul azul fucsia fucsia verde verde
+Mi calma|=|agua agua*.9 lavanda*.9 lavanda*.9 durazno*.9 durazno
+Mi desorden|=|naranjo lila lima rosa celeste rojo
+Mi domingo|=|amarillo*.95 durazno lila
+Mi viernes|=|violeta fucsia turquesa
+Mi cable a tierra|=|musgo terracota miel
+
+# Tres colores | Quietas, cada foco con su lugar
+Bandera inventada|=|turquesa marfil fucsia
+Verano inglés|=|limón celeste verde
+Loro|=|verde rojo amarillo
+Pavo real|=|turquesa azul verde violeta*.9 turquesa azul
+Mariposa monarca|=|naranjo nada miel naranjo nada amarillo
+Colibrí|=|verde magenta turquesa
+Pez payaso|=|naranjo marfil azul
+Camaleón|=|lima turquesa violeta
+Zorro|=|naranjo crema ladrillo*.85
+Delfín|=|acero celeste hielo
+Pulpo|=|violeta coral turquesa*.9
+Cometa de papel|=|rojo celeste amarillo
+Circo|=|rojo marfil dorado
+Trompo|=|azul rojo amarillo verde naranjo violeta
+Caja de lápices|=|rojo naranjo limón menta celeste lila
+Retro setenta|=|naranjo oliva*.9 terracota amarillo*.9 oliva*.9 ladrillo*.9
+Retro ochenta|=|magenta turquesa limón*.9
+Retro noventa|=|violeta turquesa*.9 amarillo
+Dos mil|=|rosado calipso lima
+Futuro|=|hielo violeta verde
+Otoño en tu pieza|=|miel ladrillo musgo
+Invierno en tu pieza|=|hielo acero violeta*.85
+Primavera en tu pieza|=|rosado verde amarillo
+Verano en tu pieza|=|turquesa amarillo coral
+Mi cumpleaños|=|chicle dorado turquesa violeta dorado chicle
+Fiesta en la cama|=|fucsia lima azul
+"""
+
 
 _DICE = {   # movimiento: (función, qué se ve)
     "cerca": (nv_fondo_respira, "Claro cerca tuyo; el fondo va de {b} a {c}"), "cerca_respira": (nv_cerca_respira, "Cerca va de {a} a {b}; al fondo, {c} quieto"),
@@ -5693,10 +6316,17 @@ _DICE = {   # movimiento: (función, qué se ve)
     "cielo_fuego": (es_cielo_fuego, "Nubes {a} y {b} que se van poniendo {c}"), "lofi": (es_lofi_noche, "{A} a un lado, {c} al otro, con un compás lento"),
     "tren": (es_tren, "Pasan luces {c} por la ventana, y a veces una estación"), "faro": (es_faro, "Un haz {c} da la vuelta sobre {a} y {b}"),
     "charcos": (es_charcos, "Letreros de colores que tiemblan con cada gota"), "neon_noche": (es_neon_noche, "{A}, {b} y {c} se corren muy despacio"),
+    "respuesta": (es_respuesta, "Una luz {a} cerca, y a lo lejos otra que a veces responde"),
+    "eco": (nv_eco, "Un golpe {a} que rebota hacia el fondo sobre {b} y {c}"), "acordeon": (nv_acordeon, "{A}, {b} y {c} se aprietan al medio y se estiran"),
+    "metronomo": (nv_metronomo, "Tic {a} a un lado, tac {b} al otro"), "pingpong": (nv_pingpong, "Una luz va y viene; con cada rebote cambia entre {a} y {b}"),
+    "zigzag": (nv_zigzag, "Un {a} salta de lado a lado sobre {b} y {c}"), "temblor": (nv_temblor, "{A}, {b} y {c} vibran finito"),
+    "puntitos": (nv_puntitos, "Brotan puntos {a} y {b} sobre {c}"), "domino": (nv_domino, "Caen de a uno y cambian: {a}, {b} y {c}"),
+    "espiral": (nv_espiral, "Una tira de {a}, {b} y {c} corre por toda la pieza"), "lupa": (nv_lupa, "Una zona {c} crece y se achica sobre {a}"),
+    "tejido": (nv_tejido, "Hebras {a} y {b} que se cruzan sobre {c}"), "deriva": (nv_deriva, "{A}, {b} y {c} flotan sin que notes cuándo cambian"),
     "vapor": (es_vapor, "{A} y {b} giran al revés uno del otro"),
 }
 _AL_REVES = {"marea", "opuestas", "ascenso", "burbujas", "abanico", "diagonal", "terciopelo", "latido", "telon"}      # pueden ir del fondo a la puerta o al revés
-_FIJO_LUGAR = {"trabajo", "lectura", "una_respira", "una_cambia", "dos_lamparas"}
+_FIJO_LUGAR = {"trabajo", "lectura", "una_respira", "una_cambia", "dos_lamparas", "respuesta"}
 
 
 class _Variante(_Escena):              # el mismo movimiento, en otro sentido y a otra velocidad
@@ -5761,7 +6391,10 @@ def _cuenta_fijo(ts):
 
 BAJOS_500, GRUPOS_500, SUB_500, CON_BLANCO, DURACION = set(), [], {}, set(), {}
 _usos = {}
-for _l in LISTA_500.strip().splitlines():
+_OSCUROS = {"Cielo de noche", "Ciudad de noche", "Mar y bosque de noche", "Lluvia de noche", "Lámparas", "Desvelo", "Para quedarse dormido", "Neón de noche",
+            "En penumbra", "Oscuras y elegantes"}
+_DE_CASA = {"Pasta al dente, 9 minutos", "Huevo duro, 11 minutos", "Barrer con ganas", "Doblar ropa bailando"}      # no son de pieza: solo salen al buscar
+for _l in (LISTA_500 + LISTA_PIEZA).strip().splitlines():
     if _l.startswith("#"):
         _grupo, _sub = _l[2:].split(" | ")
         GRUPOS_500.append(_grupo)
@@ -5799,9 +6432,14 @@ for _l in LISTA_500.strip().splitlines():
             BAJOS_500.add(_clave)
         elif re.match("cuenta|pasos|series|aire", _mov):
             CON_SOMBRA.add(_clave)
-    if _grupo in GRUPOS_500[15:] and _clave not in BAJOS_500:
+    if _nom in _DE_CASA:
+        EFECTOS[_clave] = (*EFECTOS[_clave][:2], "Casa y cocina", *EFECTOS[_clave][3:])
+    if _grupo in _OSCUROS and _clave not in BAJOS_500:
         CON_SOMBRA.add(_clave)
-GRUPOS_DIA, GRUPOS_PAREJA, GRUPOS_NOCHE = GRUPOS_500[:7], GRUPOS_500[7:15], GRUPOS_500[15:]
+GRUPOS_DIA, GRUPOS_PAREJA, GRUPOS_NOCHE = GRUPOS_500[:7], GRUPOS_500[7:15], GRUPOS_500[15:23]
+GRUPOS_POLOLEO = ["Fijas para dos", "Promesas", "Regalonear", "Coqueteo", "En penumbra", "Rojos y rosados", "Flores para ti", "A distancia"]
+GRUPOS_FIJAS = ["Dos colores", "Tres colores", "Pastel", "Oscuras y elegantes", "Neón quieto", "Cielos quietos", "Ciudades quietas", "Piedras y joyas", "Dulces y frutas"]
+GRUPOS_PIEZA = ["Pieza aesthetic", "En tu pieza", "Hipnóticas"]
 
 
 MOVS_MIO += list(CLASE_VIVA)
@@ -6096,7 +6734,7 @@ def ajuste_recomendado(k):
 #  - los focos a media fuerza suben (lo apagado sigue apagado), y si todo el efecto es bajito, sube entero.
 # Los que son para dormir no se tocan: esos tienen que ser bajos.
 BAJITOS = {"p_buenas_noches": 100, "p_despertar": 100, "es_dormirse": 70, "es_celu_f": 70, "es_bano_f": 60, "es_peli_f": 85, "es_hora": 100, **dict.fromkeys(BAJOS_500, 100)}   # clave -> fuerza %
-POT = {"modo": None, "tope": 1.0, "t": 0.0}
+POT = {}
 
 
 def a_la_pieza(cols, modo):
@@ -6106,11 +6744,12 @@ def a_la_pieza(cols, modo):
     if modo in CON_SOMBRA:
         return [tuple(255 * (max(c) / 255) ** .55 * (max(0.0, v) / max(c)) ** 1.15 for v in c) if max(c) > 0 else NEGRO for c in cols]
     ahora, tope = time.time(), max(max(c) for c in cols) / 255
-    if POT["modo"] != modo:
-        POT.update(modo=modo, tope=max(tope, .4), t=ahora)
-    baja = math.exp(-max(0.0, min(1.0, ahora - POT["t"])) / 12)         # recuerda lo más fuerte de los últimos segundos
-    POT["tope"], POT["t"] = max(tope, .4, POT["tope"] * baja), ahora
-    sube, g = 1 / POT["tope"], 1.0 if EFECTOS[modo][2] == "Para el día a día" or EFECTOS[modo][2] in GRUPOS_DIA else 1.2
+    antes, t0 = POT.get(modo, (0.0, 0.0))                              # cada efecto lleva su cuenta, así se pueden mezclar dos
+    if not 0 <= ahora - t0 < 2:
+        antes = 0.0
+    tope = max(tope, .4, antes * math.exp(-max(0.0, min(1.0, ahora - t0)) / 12))      # recuerda lo más fuerte de los últimos segundos
+    POT[modo] = (tope, ahora)
+    sube, g = 1 / tope, 1.0 if EFECTOS[modo][2] == "Para el día a día" or EFECTOS[modo][2] in GRUPOS_DIA else 1.2
     e = .8 if EFECTOS[modo][7] else .62
     sale = []
     for c in cols:
@@ -6122,14 +6761,147 @@ def a_la_pieza(cols, modo):
 
 def colores_pieza(modo, t, brillo):
     """Los 7 colores (6 focos y la tele) calculados en el MISMO instante."""
-    fn, cols = EFECTOS[modo][5], []
-    for k in range(N + 1):
-        try:
-            cols.append(tuple(max(0, min(255, v)) for v in fn(k, t)))
-        except Exception as e:
-            print("  error en el efecto:", e, flush=True)
-            cols.append(NEGRO)
-    return [tuple(int(max(0, min(255, round(v * brillo)))) for v in c) for c in a_la_pieza(cols, modo)]
+    def crudos(fn, t, modo):
+        cols = []
+        for k in range(N + 1):
+            try:
+                cols.append(tuple(max(0, min(255, v)) for v in fn(k, t)))
+            except Exception as e:
+                print("  error en el efecto:", e, flush=True)
+                cols.append(NEGRO)
+        return a_la_pieza(cols, modo)
+    r = MIO.get("receta") if modo == "mi_efecto" else None
+    cols = colores_receta(r, t, crudos) if r else crudos(EFECTOS[modo][5], t, modo)
+    return [tuple(int(max(0, min(255, round(v * brillo)))) for v in c) for c in cols]
+
+
+# ======================================================================
+#  PERFECCIONAR Y MEZCLAR: una "receta" es un texto que va en el movimiento de "mi efecto"
+#    =clave;r1;f1.4;x101111     la luz de esa clave con tus colores (r = al revés, f = contraste, x = focos prendidos)
+#    mitad|A|B                  la A a la izquierda y la B a la derecha
+#    turnos|1|A:0.2|B:0.2       minutos de cada una; con 1 vuelve a empezar, con 0 se queda en la última ("_" = apagada)
+# ======================================================================
+def _clave_ok(k):
+    return k in EFECTOS and not EFECTOS[k][7] and EFECTOS[k][2] != "Creado por ti"
+
+
+def leer_receta(mov):
+    """texto -> dict, o None si no es una receta válida"""
+    try:
+        if mov.startswith("="):
+            k, *ops = mov[1:].split(";")
+            r = {"tipo": "=", "clave": k, "revez": False, "fuerza": 1.0, "focos": "111111"}
+            for o in ops:
+                if o[0] == "r":
+                    r["revez"] = o[1:] == "1"
+                elif o[0] == "f":
+                    r["fuerza"] = max(.3, min(3.0, float(o[1:])))
+                elif o[0] == "x" and re.match("[01]{6}$", o[1:]):
+                    r["focos"] = o[1:]
+            return r if _clave_ok(k) or (k[:1] == "@" and k[1:] in MOVS_MIO) else None
+        q, *p = mov.split("|")
+        if q == "mitad" and len(p) == 2 and all(map(_clave_ok, p)):
+            return {"tipo": "mitad", "claves": p}
+        if q == "turnos" and 2 <= len(p) <= 13:
+            pasos = [(x.split(":")[0], max(.05, min(600.0, float(x.split(":")[1])))) for x in p[1:]]
+            return {"tipo": "turnos", "vuelve": p[0] == "1", "pasos": pasos} if all(k == "_" or _clave_ok(k) for k, _ in pasos) else None
+    except Exception:
+        pass
+    return None
+
+
+def paleta_de(k):
+    """Los colores con que se puede editar un efecto"""
+    v = EFECTOS[k]
+    if k in COREO_DE:
+        c = COREO_DE[k]
+        return [tuple(c[3][int(x)]) for x in c[0]] if not c[1] else [tuple(x) for x in c[3]]
+    return [tuple(x) for x in v[4]][:8]
+
+
+def con_colores(k, cols):
+    """El efecto k, con otra paleta -> función (foco, segundos)"""
+    fn, viejos = EFECTOS[k][5], paleta_de(k)
+    cols = [tuple(c) for c in cols] or viejos
+    if cols == viejos:
+        return fn
+    if k in COREO_DE and not COREO_DE[k][1]:
+        return lambda i, t: cols[k_(i) % len(cols)]
+    if isinstance(fn, _Variante):
+        otra = _Variante(fn.mov, cols)
+        otra.vel, otra.des, otra.orden = fn.vel, fn.des, fn.orden
+        return otra
+    if isinstance(fn, _Escena):
+        return _Escena(fn.mov, cols)
+    # los demás no tienen paleta propia: a cada color que sale se le busca el más parecido de antes y se cambia por el nuevo
+    puro = lambda c: tuple(v / max(max(c), 1) for v in c)
+    pares = [(puro(a), puro(cols[j % len(cols)]), max(cols[j % len(cols)]) / max(1, max(a))) for j, a in enumerate(viejos) if max(a) > 0]
+
+    def otra(i, t):
+        c = fn(i, t)
+        m = max(c)
+        if m <= 0 or not pares:
+            return c
+        p = puro(c)
+        w = [1 / (.01 + sum((x - y) ** 2 for x, y in zip(p, a))) ** 2 for a, _, _ in pares]
+        z = sum(w)
+        sal = [sum(q * b[j] * min(1.5, f) for q, (_, b, f) in zip(w, pares)) / z for j in range(3)]
+        return tuple(min(255, m * x) for x in sal)
+    return otra
+
+
+def fabricar_receta(r, colores):
+    if r["tipo"] != "=":
+        def muestra(i, t):                                              # para dibujarla en la página
+            t = max(0.0, t - (r.get("t0") or 0))
+            if r["tipo"] == "mitad":
+                k = r["claves"][0 if k_(i) < 3 else 1]
+            else:
+                k, t, _, _ = _turno(r, t)
+            return NEGRO if k == "_" else EFECTOS[k][5](i, t * rapidez_modo(k))
+        return muestra
+    k = r["clave"]
+    base = _fabricar_mio(colores, k[1:]) if k[0] == "@" else con_colores(k, colores)
+    apura = (2.5 if k[1:] in MOV_TRANQUILOS else 1.0) if k[0] == "@" else rapidez_modo(k)
+
+    def fn(i, t):
+        f = k_(i)
+        if r["focos"][f] == "0":
+            return NEGRO
+        c = base(5 - f if r["revez"] else f, t * apura)
+        m = max(c) / 255
+        return c if r["fuerza"] == 1 or m <= 0 else tuple(v * min(1.0, m) ** (r["fuerza"] - 1) for v in c)
+    return fn
+
+
+def _turno(r, t):
+    """(clave, segundos adentro, siguiente, cuánto falta)"""
+    total = sum(m for _, m in r["pasos"]) * 60
+    if r["vuelve"]:
+        t %= total
+    for j, (k, m) in enumerate(r["pasos"]):
+        if t < m * 60 or (j == len(r["pasos"]) - 1 and not r["vuelve"]):
+            ultimo = j == len(r["pasos"]) - 1
+            return k, t, None if ultimo and not r["vuelve"] else r["pasos"][(j + 1) % len(r["pasos"])][0], m * 60 - t
+        t -= m * 60
+
+
+def colores_receta(r, t, crudos):
+    """Los colores de la pieza para una receta; cada luz se calcula igual que cuando está sola."""
+    if r.get("t0") is None or t < r["t0"]:
+        r["t0"] = t
+    t -= r["t0"]
+    de = lambda k, s: [NEGRO] * (N + 1) if k == "_" else crudos(EFECTOS[k][5], s * rapidez_modo(k), k)
+    if r["tipo"] == "mitad":
+        a, b = de(r["claves"][0], t), de(r["claves"][1], t)
+        return [a[j] if k_(j) < 3 else b[j] for j in range(N + 1)]
+    if r["tipo"] == "turnos":
+        k, s, sigue, falta = _turno(r, t)
+        cols, funde = de(k, s), min(4.0, max(1.0, s + falta) / 4)
+        if sigue and falta < funde:
+            cols = [entre(x, y, suave(1 - falta / funde)) for x, y in zip(cols, de(sigue, 0.0))]
+        return cols
+    return crudos(MIO["fn"], t, r["clave"] if r["clave"][0] != "@" else "mi_efecto")
 
 
 # Además de mezclar colores, la ampolleta tiene luz blanca propia, que alumbra más.  Se usa en los efectos quietos y en
@@ -6141,6 +6913,8 @@ _BLANCOS = [(2200, 255, 147, 44), (2700, 255, 169, 87), (3000, 255, 180, 107), (
 def grados_blanco(modo, rgb):
     """(grados, fuerza %) si ese color se puede hacer con la luz blanca; si no, (0, 100)"""
     m = max(rgb)
+    if modo == "mi_efecto" and (MIO.get("receta") or {}).get("clave") in EFECTOS:
+        modo = MIO["receta"]["clave"]                                  # una luz perfeccionada usa el blanco igual que la original
     if m < 12 or not (modo in FIJOS or modo in CON_BLANCO or EFECTOS[modo][2] == "Para el día a día"):
         return 0, 100
     r, g, b = [v * 255 / m for v in rgb]

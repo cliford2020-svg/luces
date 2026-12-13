@@ -1,6 +1,6 @@
 "use strict";
 // La página. No sabe cómo se manejan las luces: eso lo hace motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION='21';
+const VERSION='22';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -126,7 +126,7 @@ function cuadro(ahora) {
     const k = cv.closest('.card').dataset.k, inv = k.startsWith('inv:') && GUARDADOS[+k.slice(4)], e = inv ? null : D.efectos[k];
     const fija = inv ? true : !!e[9] && !!e[10]; if (fija && cv.dataset.lista) return;
     if (!inv && !e[10] && !PREV) return;
-    iluminar(cv, inv ? [0, 1, 2, 3, 4, 5].map(i => inv.cols[i % inv.cols.length]) : focosDe(k, t), 5.4); if (fija) cv.dataset.lista = 1;
+    iluminar(cv, inv ? coloresInvento(inv) : focosDe(k, t), 5.4); if (fija) cv.dataset.lista = 1;
   });
 }
 requestAnimationFrame(cuadro);
@@ -165,6 +165,7 @@ function pintaPestanas() {
 }
 $('pestanas').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (ELIGE && b.dataset.t === 'Crear') return;
   TAB = b.dataset.t; guardar('pestana16', TAB); $('buscar').value = '';
   $('pestanas').querySelectorAll('button').forEach(x => x.setAttribute('aria-current', x === b));
   pintaLista();
@@ -184,11 +185,13 @@ $('lista').onclick = e => {
   } else if (card) {
     const k = card.dataset.k;
     if (k.startsWith('inv:')) {
+      if (ELIGE) { $('eligeTxt').textContent = 'Tus inventos no sirven para esto. Elige una de otra pestaña.'; return; }
       const g = GUARDADOS[+k.slice(4)];
       if (e.target.closest('.fav')) { GUARDADOS = GUARDADOS.filter(x => x !== g); guardar('inventos', GUARDADOS); pintaLista(); }
       else { salirJuego(); usarInvento(g); }
       return;
     }
+    if (ELIGE) return elegida(k);
     if (e.target.closest('.fav')) {
       FAV = FAV.includes(k) ? FAV.filter(x => x !== k) : [...FAV, k]; guardar('fav', FAV);
       if (TAB === 'Favoritos' && !$('buscar').value) pintaLista(); else { const b = card.querySelector('.fav'), si = FAV.includes(k); b.setAttribute('aria-pressed', si); b.setAttribute('aria-label', (si ? 'Quitar de' : 'Guardar en') + ' favoritos: ' + D.efectos[k][0]); }
@@ -207,12 +210,12 @@ function onEstado(n) {
   document.querySelectorAll('.card').forEach(c => c.classList.toggle('act', c.dataset.k === S.actual));
   const [nom, resto] = !e ? ['Luces apagadas'] : S.actual === 'mi_efecto' && INV ? [INV.nombre] : e[0].split(' · ');
   if ($('ahora').textContent !== nom) { $('ahora').textContent = nom; $('ahora').classList.remove('entra'); void $('ahora').offsetWidth; $('ahora').classList.add('entra'); caber(); }
-  $('detalle').textContent = S.actual === 'mi_efecto' && INV ? (INV.mov === 'Fijo' ? 'Inventada, se queda quieta' : 'Inventada, se mueve como ' + INV.mov) : e ? (resto ? resto + '. ' : '') + e[3] : 'Elige una, o deja que la app te invente otra';
+  $('detalle').textContent = S.actual === 'mi_efecto' && INV ? dice(INV) : e ? (resto ? resto + '. ' : '') + e[3] : 'Elige una, o deja que la app te invente otra';
   $('bQuieto').classList.toggle('on', !!S.quieto); $('bAuto').classList.toggle('on', !!S.auto); $('bTemp').classList.toggle('on', S.temp > 0);
-  $('filaVel').hidden = !e || !!e[9] || S.actual === 'pintar' || S.actual === 'tocar' || S.actual === 'mi_efecto' && INV && INV.mov === 'Fijo';
+  $('filaVel').hidden = !e || !!e[9] || S.actual === 'pintar' || S.actual === 'tocar' || S.actual === 'mi_efecto' && (inventoFijo(INV) || esNoche(INV));
   if (JUEGO && S.actual !== JUEGO && Date.now() - tJuego > 2500) salirJuego(); $('bQuieto').textContent = S.quieto ? 'Seguir' : 'Detener';
   pintaBarras(); pintaModos(); pintaOreja();
-  if (!MIO_LISTO && S.mio) { MIO_LISTO = true; SEL = S.mio.colores.map(aHex); MOV = S.mio.mov; pintaCrear(); }
+  if (!MIO_LISTO && S.mio && !/^=|\|/.test(S.mio.mov)) { MIO_LISTO = true; SEL = S.mio.colores.map(aHex); MOV = S.mio.mov; pintaCrear(); }
 }
 function caber() {                       // achica el nombre hasta que quepa la palabra más larga
   const h = $('ahora'); h.style.fontSize = '';
@@ -380,11 +383,11 @@ function inventar(dejar) {                 // dejar: 'colores' o 'mov' = se qued
 }
 function usarInvento(g) { INV = g; guardar('invento', g); tocado = 0; tFoto = 0; Motor.mio(g.cols, g.mov); if (S.actual === 'mi_efecto') onEstado({}); }
 function tarjetaInvento(g, i) {
-  return `<div class="card" data-k="inv:${i}"><button class="ir"><canvas class="luz" width="36" height="46"></canvas><span class="txt"><span class="nm">${esc(g.nombre)}</span><span class="ds">${g.mov === 'Fijo' ? 'Quieta' : 'Se mueve como ' + esc(g.mov)}</span></span></button>` +
+  return `<div class="card" data-k="inv:${i}"><button class="ir"><canvas class="luz" width="36" height="46"></canvas><span class="txt"><span class="nm">${esc(g.nombre)}</span><span class="ds">${esc(g.mov === 'Fijo' && !g.dice ? 'Quieta' : dice(g))}</span></span></button>` +
     `<button class="fav" aria-pressed="true" aria-label="Borrar ${esc(g.nombre)}">${ESTRELLA}</button></div>`;
 }
 function guardarInvento(g, b) {
-  if (!GUARDADOS.some(x => x.nombre === g.nombre)) { GUARDADOS = [g, ...GUARDADOS].slice(0, 60); guardar('inventos', GUARDADOS); if (TAB === 'Favoritos') pintaLista(); }
+  if (g) { GUARDADOS = [g, ...GUARDADOS.filter(x => x.nombre !== g.nombre)].slice(0, 60); guardar('inventos', GUARDADOS); if (TAB === 'Favoritos') pintaLista(); }
   b.textContent = 'Guardada en Favoritos'; setTimeout(() => { if (b.isConnected) b.textContent = 'Guardar'; }, 1800);
 }
 $('jInventar').onclick = () => { if (JUEGO) salirJuego(); inventar(); PANEL = 'inventar'; pintaPanel(); scrollTo({ top: 0, behavior: 'smooth' }); };
@@ -392,7 +395,10 @@ $('jInventar').onclick = () => { if (JUEGO) salirJuego(); inventar(); PANEL = 'i
 let PANEL = null, CINTA = null, vuelta = null;         // CINTA: ritmo grabado [[ms, foco, color]]
 function pintaPanel() {
   const p = $('panel'); p.hidden = !PANEL; $('jPintar').setAttribute('aria-pressed', JUEGO === 'pintar'); $('jTocar').setAttribute('aria-pressed', JUEGO === 'tocar');
-  document.body.classList.toggle('jugando', !!JUEGO); document.body.classList.toggle('con-panel', !!PANEL); if (!PANEL) return;
+  document.body.classList.toggle('jugando', !!JUEGO); document.body.classList.toggle('con-panel', !!PANEL);
+  for (const [id, t] of [['jPerf', 'perf'], ['jMezcla', 'mezcla'], ['jFoto', 'foto'], ['jDos', 'dos'], ['jNoche', 'noche']]) $(id).setAttribute('aria-pressed', PANEL === t);
+  if (!PANEL) return;
+  if (TALLER[PANEL]) { p.innerHTML = TALLER[PANEL].html(); if (TALLER[PANEL].listo) TALLER[PANEL].listo(); return; }
   const b = (a, t, si) => `<button data-a="${a}"${si === undefined ? '' : ` aria-pressed="${si}"`}>${t}</button>`;
   if (PANEL === 'inventar') {
     p.innerHTML = `<form id="pedido"><label for="idea">¿Qué quieres ver?</label><div><input id="idea" type="text" maxlength="80" autocomplete="off" enterkeyhint="go" placeholder="noche en la playa con mi pareja" value="${esc(PEDIDO)}"><button>Crear</button></div></form>` +
@@ -417,7 +423,7 @@ function entrarJuego(j) {
   } else { TINTA = 'azar'; Motor.prender('tocar'); }
   JUEGO = PANEL = j; tJuego = Date.now(); pintaPanel(); scrollTo({ top: 0, behavior: 'smooth' });
 }
-function salirJuego() { if (!JUEGO && !PANEL) return; pararCinta(); JUEGO = PANEL = null; pintaPanel(); }
+function salirJuego() { dejarDeElegir(); if (!JUEGO && !PANEL) return; pararCinta(); JUEGO = PANEL = null; pintaPanel(); }
 $('jPintar').onclick = () => entrarJuego('pintar'); $('jTocar').onclick = () => entrarJuego('tocar');
 $('dedos').innerHTML = [1, 2, 3, 4, 5, 6].map(n => `<button data-n="${n - 1}" aria-label="Foco ${n}">${n}</button>`).join('');
 const colorTinta = () => TINTA === 'azar' ? deHex(uno(TINTAS)) : deHex(TINTA), DEDO = {};
@@ -442,6 +448,7 @@ function repetir() {
 }
 $('panel').onclick = e => {
   const b = e.target.closest('button'); if (!b || b.closest('form')) return;
+  if (TALLER[PANEL]) { const a = b.dataset.a || '', i = a.indexOf(':'); return TALLER[PANEL].clic(i < 0 ? a : a.slice(0, i), i < 0 ? '' : a.slice(i + 1), b); }
   if (b.dataset.c) { TINTA = b.dataset.c; pintaPanel(); return; }
   const [a, x] = b.dataset.a.split(':');
   if (a === 'estilo') { ESTILO = x; inventar(); }

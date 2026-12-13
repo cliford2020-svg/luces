@@ -190,7 +190,8 @@ def rapidez(m):
 
 def poner_mio(cols_json, mov):
     cols = [tuple(c) for c in json.loads(cols_json)]
-    E.MIO.update(colores=cols, mov=mov, firma=(tuple(cols), mov), fn=E._fabricar_mio(cols, mov))
+    E.MIO['firma'] = None
+    E.poner_mio(cols, mov)
 
 def pintar(cols_json):
     E.poner_pintura(json.loads(cols_json))
