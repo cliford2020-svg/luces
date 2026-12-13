@@ -4185,8 +4185,507 @@ _QUIETAS = [   # clave, nombre, descripción, ambiente, los 6 focos (1 a 6; el 3
     ("celu", "Antes de dormir", "Ámbar bajito, sin nada de azul", "Para el día a día", "ff9448*.7 ff8038*.6 e86430*.5 e86430*.5 ff8038*.6 ff9448*.7", 70),
     ("bano", "Levantarse de noche", "Un solo foco apenas prendido", "Para el día a día", "ff8438*.52 000001*0 000001*0 000001*0 000001*0 000001*0", 60),
 ]
+# ======================================================================
+#  PIEZA GAMER, PLAYA, LLUVIA, UNA SOLA LUZ, ATARDECER Y NOCHE   (s = segundos, k = foco; 2 y 3 son los del fondo)
+# ======================================================================
+_NADA = (0.0, 0.0, 0.0)
+_ent = lambda x, a, b, r=.25: suave((x - a) / r) * (1 - suave((x - b + r) / r))         # prendido entre a y b, con bordes suaves
+
+
+def _fila(c, x):                       # recorre los colores de la lista sin saltos
+    n = math.floor(x)
+    return _mx(c(n), c(n + 1), suave(x - n))
+
+
+# ---------------- pieza gamer ----------------
+def es_teclado(c, k, s):               # la ola de colores de un teclado, con teclas que se iluminan
+    col = _lv(_fila(c, k * .8 - s * .55), .86)
+    q, f = divmod(s * 1.4 + _az(k, 2) * 3, 1)
+    return _mx(col, c(1 + k), .9 * math.exp(-f * 4)) if _az(k, q, 4) > .78 else col
+
+
+def es_arcade(c, k, s):                # el comecocos arranca de los fantasmas, come la pastilla y los persigue
+    n, e = divmod(s, 13)
+    huye = e < 6.5
+    x = e * 1.5 if huye else 9.75 - (e - 6.5) * 2.1
+    col = _lv(c(4), .42 + .05 * _ru(k, s))
+    for j in range(3):
+        d = x - (1.5 + j * .95) if huye else x - (1.2 + j * .9) + (e - 6.5) * .25
+        azul = c(4) if int(e * 4) % 2 else c(5)
+        col = _mx(col, c(1 + j) if huye else azul, _ga(_aro(k, d % 6), .5))
+    boca = .72 + .28 * math.cos(2 * math.pi * s * 2.2)
+    return _mx(col, _lv(c(0), boca), _ga(_aro(k, x % 6), .58))
+
+
+def es_cargando(c, k, s):              # la barra se llena foco a foco, celebra y sube de nivel
+    n, e = divmod(s, 12)
+    lleno = 6.4 * suave(min(1, e / 8.2)) ** .85 + .12 * math.sin(s * 5)
+    f = max(0.0, min(1.0, lleno - k))
+    col = _mx(_lv(c(n), .4), c(n), f)
+    col = _mx(col, c(4), .75 * _ga(lleno - k - .4, .45) * (1 if e < 8 else 0))          # la punta de la barra
+    if e > 8.6:
+        q = e - 8.6
+        col = _mx(col, _mx(c(4), c(n + 1), suave(q / 1.6)), suave(q / .18) * (.75 + .25 * math.cos(q * 8) * math.exp(-q)))
+        col = _mx(col, _lv(c(n + 1), .4), suave((q - 2.2) / 1.2))
+    return col
+
+
+def es_portal(c, k, s):                # portal azul a un lado, naranjo al otro: algo entra por uno y sale por el otro
+    a, b = _ga(k - .5, 1.0 + .25 * _on(s, 2.6)), _ga(k - 4.5, 1.0 + .25 * _on(s, 2.6, .5))
+    col = _mx(_mx(_lv(c(2), .5), c(0), a), c(1), b)
+    n, e = divmod(s, 7)
+    x = 3.2 - 3.4 * suave(e / 1.5) if e < 1.5 else 5.2 - 3.4 * suave((e - 1.6) / 2)
+    return _mx(col, c(3), .9 * _ga(k - x, .5) * (1 - suave((e - 2.8) / .9)) * suave(e / .3))
+
+
+def es_codigo(c, k, s):                # líneas de código que caen del fondo hacia ti
+    col, f = _lv(c(1), .36 + .1 * _ru(k, s * .8)), _FONDO[k]
+    lado = 1 if k > 2 else 0
+    for j in range(2):
+        q, e = divmod(s * (.42 + .13 * j) + lado * .47 + j * .31, 1)
+        x = 3.4 - e * 5.6 + _az(q, lado, j) * .6                                        # del fondo (2) a la entrada (0)
+        col = _mx(col, c(0), .9 * max(0, 1 - max(0, f - x) / 2.2) * suave((f - x + .5) / .5))
+        col = _mx(col, c(2), .85 * _ga(f - x, .38))
+    return col
+
+
+def es_jefe(c, k, s):                  # la pelea final: late cada vez más rápido, golpe, y victoria dorada
+    e = s % 48
+    if e < 36:
+        r = .7 * e + .012 * e * e                                                       # los latidos se aceleran
+        l, f = math.exp(-(r % 1) * 4.2), e / 36
+        base = _mx(_lv(c(0), .5), _lv(c(1), .75), .5 + .5 * math.sin(k * 1.05 - s * .6))
+        return _mx(base, c(2), l * (.4 + .6 * f) * (1 if (k + int(r)) % 2 or f > .7 else .35))
+    q = e - 36
+    if q < 1.2:
+        return _lv(c(0), .62 * (1 - suave(q / .5)) + .02)                               # silencio
+    q -= 1.2
+    col = _mx(c(3), c(4), .5 + .5 * math.sin(q * 2 - _FONDO[k] * 1.2))
+    return _lv(_mx(col, _lv(c(0), .5), suave((q - 8) / 2.8)), suave((q - (2 - _FONDO[k]) * .12) / .2))
+
+
+def es_hiper(c, k, s):                 # las estrellas empiezan a correr, salto de luz, y se llega a otro planeta
+    n, e = divmod(s, 22)
+    f, lado = _FONDO[k], 1 if k > 2 else 0
+    if e < 12:
+        v = .25 * e + .11 * e * e
+        col = _mx(_lv(c(0), .48), _lv(c(1), .75), suave((e - 6) / 6))
+        x = (2 - f) * .33 - v * .5 + .5 * lado * (1 - e / 12)                           # al final los dos lados van juntos
+        return _mx(col, c(2), (.35 + .65 * e / 12) * (.5 + .5 * math.cos(2 * math.pi * x)) ** 5)
+    q = e - 12 - (2 - f) * .07
+    destino = _fila(lambda j: c(3 + (int(n) * 2 + int(j)) % 4), k * .4 + e * .12)
+    col = _mx(c(2), _lv(destino, .85), suave((q - .25) / 2))
+    return _mx(col, _lv(c(0), .48), suave((e - 20) / 2))
+
+
+def es_vidas(c, k, s):                 # a la izquierda la vida, a la derecha el maná; bajan, y una poción los llena
+    e, f = s % 16, _FONDO[k]
+    if k < 3:
+        niv = 3.1 - .95 * (suave((e - 2.5) / .25) + suave((e - 5.2) / .25) + .75 * suave((e - 8) / .25)) + 2.6 * suave((e - 12) / 1.6)
+        golpe = sum(math.exp(-(e - h) * 5) for h in (2.5, 5.2, 8) if e > h)
+        col, peligro = c(0), (.6 + .4 * math.cos(e * 8)) if 8.3 < e < 12 else 1
+    else:
+        niv = 3.1 - .28 * min(e, 10) + .12 * math.sin(e * 3) + 2.8 * suave((e - 12.6) / 1.6)
+        golpe, col, peligro = 0, c(1), 1
+    lleno = max(0.0, min(1.0, niv - f))
+    sal = _mx(_lv(c(2), .45), _lv(col, peligro), lleno)
+    sal = _mx(sal, c(3), min(1, golpe) * .75)
+    return _mx(sal, c(4), .8 * _ga(e - 12.6 - f * .45, .4))
+
+
+def es_cyber(c, k, s):                 # calle de noche: carteles de neón, uno con falla, y pasa un auto volador
+    cartel = _fila(lambda j: c((0, 1, 2, 3, 2, 1)[int(j) % 6]), k * .9 + .25 * math.sin(s * .2) + s * .05)
+    col = _lv(cartel, .78 + .22 * _ru(k + 5, s * .7))
+    if k == int(s / 17) * 5 % 6 and _ru(77, s * 9) > .62 and s % 17 < 5:
+        col = _lv(col, .35)
+    e = s % 9
+    return _mx(col, c(4), .85 * _ga(k + 1 - e * 2.6, .7))
+
+
+def es_vapor(c, k, s):                 # dos colores que giran al revés uno del otro; donde se topan, nace otro
+    a = .5 + .5 * math.cos(2 * math.pi * k / 6 - s * .42)
+    b = .5 + .5 * math.cos(2 * math.pi * k / 6 + s * .31 + 1)
+    return _lv(_mx(_mx(c(2), c(0), a * a), c(1), b * b * (1 - .45 * a)), .72 + .28 * max(a, b))
+
+
+def es_nave(c, k, s):                  # puente de mando: paneles que parpadean y un radar que da la vuelta
+    q = math.floor(s * .7 + _az(k) * 4)
+    col = _lv(_mx(c(0), c(1), .85 * (_az(k, q) > .55)), .58 + .16 * _ru(k, s * 2))
+    d = (s * 1.1 - k) % 6
+    col = _mx(col, c(2), math.exp(-d * 1.15) * suave(d / .2))
+    return _mx(col, c(3), .9 * _on(s, 1.3) * _ent(s % 34, 26, 33, .8) * (1 if k in (0, 2, 4) else .45))
+
+
+# ---------------- playa con estilo ----------------
+def es_plancton(c, k, s):              # mar negro azulado; la ola que entra enciende el agua
+    f, lado = _FONDO[k], 1 if k > 2 else 0
+    e = (s + .9 * lado) % 7.5
+    x = 2.6 - e * 1.15
+    ola = max(0, 1 - max(0, f - x) / 1.9) * suave((f - x + .7) / .7) * (1 - suave((e - 4.2) / 2.8))
+    col = _mx(_lv(_mx(c(0), c(1), _ru(k, s / 5)), .5), c(2), ola)
+    q, g = divmod(s * 1.6 + _az(k) * 5, 1)
+    return _mx(col, c(3), .9 * math.exp(-g * 3.5) * (_az(k, q, 8) > .72) * (.3 + .7 * ola))
+
+
+def es_palmeras(c, k, s):              # el sol entra entre las hojas, que se mecen con el viento
+    viento = math.sin(s * .55) + .45 * math.sin(s * 1.27 + 1) + .8 * _ru(3, s / 4)
+    hoja = .5 + .5 * math.sin(k * 1.9 + viento * 1.15)
+    return _mx(_lv(_mx(c(0), c(1), _ru(k + 4, s / 6)), .7), _mx(c(2), c(3), _ru(9, s / 8)), suave(hoja * 1.5 - .3))
+
+
+def es_faro(c, k, s):                  # el haz da la vuelta completa sobre el mar de noche
+    d = _aro(k, (s * .75) % 6)
+    col = _lv(_mx(c(0), c(1), _on(s, 8, k * .17)), .56 + .1 * _ru(k, s / 2))
+    return _mx(col, c(2), _ga(d, .8) + .22 * _ga(d, 1.7))
+
+
+def es_hamaca(c, k, s):                # un vaivén lento de un lado al otro, que frena en las puntas
+    x = 2.5 + 2.7 * math.sin(s * 2 * math.pi / 7)
+    col = _mx(c(0), c(1), suave((k - x) / 4 + .5))
+    return _lv(_mx(col, c(2), .9 * _ga(k - x, 1.0)), .84 + .16 * _ru(k, s / 4))
+
+
+def es_medusas(c, k, s):               # dos medusas que se abren y se cierran mientras cruzan
+    col = _lv(_mx(c(0), c(1), _ru(k + 2, s / 7)), .6)
+    for j in range(2):
+        p = s / 3.4 + .4 * j
+        x = (p + .12 * math.sin(2 * math.pi * p)) * (.7 if j else -.55) + 3 * j
+        g = (.5 + .5 * math.sin(2 * math.pi * p)) ** 2
+        col = _mx(col, c(2 + j), (.5 + .5 * g) * _ga(_aro(k, x % 6), .6 + .7 * g))
+    return col
+
+
+def es_tiki(c, k, s):                  # antorchas en las puntas, la barra turquesa al medio y un trago que pasa
+    if k in (0, 5):
+        v = .74 + .26 * _ru(k + 80, s * 3.2)
+        return _lv(_mx(c(0), c(1), suave(_ru(k + 81, s * 1.7))), v)
+    col = _lv(_mx(c(2), c(3), _on(s, 10, k * .2)), .78 + .1 * _ru(k, s))
+    e = s % 8
+    return _mx(col, c(4), .9 * _ga(k + .5 - e * 1.1, .55))
+
+
+def es_espuma(c, k, s):                # turquesa que entra con espuma blanca, y al irse deja la arena mojada
+    f, lado = _FONDO[k], 1 if k > 2 else 0
+    e = ((s + .7 * lado) % 9) / 9
+    av = suave(e / .4) if e < .4 else 1 - suave((e - .48) / .52)
+    x = 2.7 - 3.2 * av
+    agua = suave((f - x) / .9 + .5)
+    arena = _mx(c(2), c(3), suave((e - .45) / .2) * (1 - suave((e - .85) / .15)))
+    col = _mx(_lv(arena, .85), _mx(c(0), c(1), f / 2 + .3 * _ru(k, s)), agua)
+    return _mx(col, c(4), .85 * _ga(f - x, .45) * av)
+
+
+# ---------------- lluvia y truenos ----------------
+def _gotas(col, agua, k, s, cada, fuerza=.7):
+    q, f = divmod(s * cada + _az(k, 6) * 7, 1)
+    return _mx(col, agua, fuerza * (.5 + .5 * _az(k, q, 7)) * math.exp(-f * 3.4) * suave(f / .1)) if _az(k, q, 9) > .45 else col
+
+
+def _trueno(s, cada, sem):             # (fuerza del destello, resplandor que queda, foco donde cae)
+    n = math.floor(s / cada)
+    e = s - n * cada - (.15 + .5 * _az(n, sem)) * cada
+    if e < 0:
+        return 0, 0, 0
+    dest = (1 if e < .1 else math.exp(-(e - .1) / .12)) + (math.exp(-(e - .42) / .28) if e > .42 else 0)     # dos golpes de luz, como los de verdad
+    return min(1, dest), math.exp(-e / 1.5) * suave(e / .3), int(_az(n, sem + 1) * 6)
+
+
+def es_truenos(c, k, s):
+    nube = _ru(k * .7 + 1, s / 4)
+    col = _gotas(_lv(_mx(c(0), c(1), nube), .5 + .12 * nube), c(2), k, s, 1.7, .45)
+    d, r, x = _trueno(s, 9.5, 21)
+    cerca = .45 + .55 * _ga(_aro(k, x), 1.6)
+    return _mx(_mx(col, c(4), .75 * r * cerca), c(3), d * cerca)
+
+
+def es_lampara_tormenta(c, k, s):      # tú con tu lámpara prendida; la tormenta queda afuera, al fondo
+    if k in (0, 5):
+        return _lv(c(0) if k == 0 else _lv(c(1), .7), .95 + .05 * _ru(k, s * .6))
+    col = _gotas(_lv(_mx(c(2), c(3), _ru(k, s / 5)), .55), c(4), k, s, 1.1, .5)
+    d, r, x = _trueno(s, 14, 33)
+    return _mx(col, c(4), (d + .4 * r) * (.9 if k in (2, 3) else .35))
+
+
+def es_aguacero(c, k, s):              # cortinas de agua que pasan del fondo hacia ti
+    f, lado = _FONDO[k], 1 if k > 2 else 0
+    v = (.5 + .5 * math.sin(2 * math.pi * (s * .3 + f * .28) + lado * .9)) ** 2 * (.6 + .4 * _ru(5, s / 3))
+    col = _lv(_mx(c(0), c(1), v), .56 + .3 * v)
+    return _gotas(_gotas(col, c(2), k, s, 2.6, .6), c(3), k + 11, s, 1.9, .5)
+
+
+def es_charcos(c, k, s):               # los letreros de la calle temblando en los charcos
+    q, f = divmod(s * .55 + _az(k, 1) * 4, 1)
+    tiem = .35 * math.exp(-f * 2.2) * math.sin(f * 26) if _az(k, q) > .4 else 0
+    col = _fila(c, k * .75 + s * .07 + tiem)
+    return _lv(col, .7 + .2 * _ru(k, s * .8) + tiem * .5)
+
+
+def es_auto_lluvia(c, k, s):           # desde la ventana: pasan autos, primero las luces blancas y después las rojas
+    col = _gotas(_lv(_mx(c(0), c(1), _ru(k, s / 6)), .54), c(2), k, s, 1.2, .45)
+    n, e = divmod(s, 8.5)
+    x = k if _az(n, 4) > .5 else 5 - k
+    p = e * 2.1 - 1.2
+    return _mx(_mx(col, c(3), .95 * _ga(x - p, .75)), c(4), .9 * _ga(x - p + 2.4, .75))
+
+
+def es_escampa(c, k, s):               # llueve, escampa, sale el sol por el fondo y vuelve a nublarse
+    e = s % 70
+    sol = suave((e - 22) / 16) * (1 - suave((e - 56) / 13))
+    gris = _gotas(_lv(_mx(c(0), c(1), _ru(k, s / 5)), .58), c(2), k, s, 1.5 , .6 * (1 - sol))
+    claro = _mx(c(3), c(4), suave(.5 + .5 * math.sin(s * .3 + k * .9)))
+    return _mx(gris, _lv(claro, .9), max(0.0, min(1.0, sol * 1.9 - (2 - _FONDO[k]) * .42)))
+
+
+# ---------------- una sola luz ----------------
+def _sola(foco, mov=lambda s: 1.0, halo=0.0):
+    return lambda c, k, s: _lv(c(0), mov(s)) if k == foco else _lv(c(1), halo) if halo and abs(k - foco) == 1 else _NADA
+
+
+es_vela_sola = _sola(5, lambda s: .86 + .14 * _ru(90, s * 2.2) - .3 * max(0, _ru(91, s * .6) - .75) / .25 * _ru(92, s * 5))
+
+
+def es_farol(c, k, s):                 # un farol viejo al fondo, que de repente falla
+    if k != 2:
+        return _lv(c(1), .34) if k == 3 else _NADA
+    e = s % 13
+    falla = 9.2 < e < 11.4
+    return _lv(c(0), (.45 if _az(math.floor(s * 9), 3) > .5 else .95) if falla else .95 + .05 * _ru(1, s * 4))
+
+
+def es_camina(c, k, s):                # una luz sola que se pasea: se queda un rato y sigue
+    n, e = divmod(s, 9)
+    x = n + suave((e - 5) / 4)
+    col = _fila(c, s / 27)
+    return _lv(col, (1 - min(1, _aro(k, x % 6))) ** .7) if _aro(k, x % 6) < 1 else _NADA
+
+
+def es_respuesta(c, k, s):             # una luz prendida cerca, y a lo lejos otra que a veces le contesta
+    if k == 0:
+        return _lv(c(0), .84 + .16 * _on(s, 8))
+    n, e = divmod(s, 15)
+    return _lv(c(1 + int(n) % 2), .85 * _ent(e, 5, 12.5, 2.6)) if k == 3 + int(_az(n, 2) * 1.99) else _NADA
+
+
+def es_ventana(c, k, s):               # ventanas del edificio del frente: siempre hay una sola despierta
+    n, e = divmod(s, 12)
+    este, otro = int(_az(n, 12) * 6), int(_az(n - 1, 12) * 6)
+    otro = otro if otro != este else (este + 2) % 6
+    sal = _lv(_fila(c, n), suave((e - .8) / .5)) if k == este else _NADA
+    return _mx(_fila(c, n - 1), _NADA, suave(e / .9)) if k == otro and e < 1 else sal
+
+
+# ---------------- al atardecer ----------------
+def es_tarde_entera(c, k, s):          # 30 minutos de verdad: de la tarde dorada a la noche azul; el fondo va adelantado
+    x = min(5.0, max(0.0, min(1.0, s / 1800) * 4.6 + _FONDO[k] * .2))
+    return _lv(_fila(c, x), (.97 + .03 * _on(s, 11, k / 6)) * (1 - .22 * suave(s / 1800)))
+
+
+def es_cielo_fuego(c, k, s):           # nubes que arden por debajo y se van poniendo moradas
+    n1, n2 = _ru(1, s / 6 + k * .62), _ru(2, s / 9 - k * .5)
+    col = _mx(_mx(c(0), c(1), suave(n1 * 1.5 - .25)), c(2), suave(n2 * 1.9 - .65))
+    return _lv(_mx(col, c(3), .9 * max(0, n1 - .7) / .3), .76 + .24 * n1)
+
+
+def es_ultimo_rayo(c, k, s):           # una franja dorada cruza la pared, se pone rosada y se apaga en el fondo
+    e, f = (s % 45) / 45, _FONDO[k]
+    x = -0.6 + 3.2 * e
+    rayo = _mx(c(0), c(1), suave(e * 1.4 - .2))
+    col = _lv(_mx(c(2), c(3), suave(.5 + .35 * math.sin(s * .2 + k) + .25 * math.sin(math.pi * e))), .66)
+    return _mx(col, rayo, _ga(f - x, .75) * suave(e / .08) * (1 - suave((e - .86) / .14)))
+
+
+def es_ciudad_prende(c, k, s):         # hora azul: las luces de la ciudad se van prendiendo de a una
+    e = s % 48
+    col = _lv(_mx(c(0), c(1), .5 + .5 * math.sin(s * .17 + k * .8)), .74)
+    cuando = 3 + ((k * 5 + int(s / 48) * 2) % 6) * 4.2
+    return _mx(col, c(2 + k % 2), _ent(e, cuando, 40 + k * .9, .5) * (.9 + .1 * _ru(k, s * 2)))
+
+
+def es_carretera(c, k, s):             # en auto hacia la playa: el sol pasa entre los árboles
+    v = (.5 + .5 * math.sin(2 * math.pi * (s * .42 + (2 - _FONDO[k]) * .26))) * .65 + .35 * _ru(6, s * 1.1 + (2 - _FONDO[k]) * .6)
+    lado = 1 if k < 3 else .45                                                          # el sol viene de un solo lado
+    return _mx(_lv(_mx(c(2), c(3), _ru(k, s / 6)), .74), _mx(c(1), c(0), v), suave(v * 1.7 - .35) * lado)
+
+
+def es_sol_mar(c, k, s):               # el sol baja por el fondo y su reflejo tiembla en el agua
+    e, f = (s % 60) / 60, _FONDO[k]
+    sol = 1 - suave((e - .55) / .3) + suave((e - .92) / .08)
+    e = e if e < .88 else .88 * (1 - suave((e - .88) / .06))       # vuelve al dorado mientras está escondido
+    if f == 2:
+        return _mx(_lv(c(3), .8), _mx(c(0), c(1), suave(e * 1.6)), sol)
+    brillo = max(0, math.sin(s * 1.5 + k * 1.9) * math.sin(s * .83 + k)) * (1 if f else .65)
+    return _mx(_lv(_mx(c(2), c(3), suave(e * 1.2 - .1)), .75), c(1), brillo * sol)
+
+
+# ---------------- para la noche ----------------
+def es_estrellas(c, k, s):             # cielo azul hondo, estrellas que titilan y un satélite que cruza
+    col = _lv(_mx(c(0), c(1), _ru(k * .6, s / 12)), .6)
+    q, f = divmod(s * .33 + _az(k, 4) * 5, 1)
+    if _az(k, q, 2) > .5:
+        col = _mx(col, c(2), .8 * math.sin(math.pi * f) ** 3 * (.75 + .25 * math.sin(s * 11)))
+    return _mx(col, c(3), .75 * _ga(k + 1 - (s % 26) * .75, .5))
+
+
+def es_lofi_noche(c, k, s):            # lámpara ámbar a un lado, violeta al otro, y un compás lento de vinilo
+    f = k / 5
+    p = math.exp(-(s * .64 % 1) * 2.6) if int(s * .64) % 4 in (1, 3) else .55 * math.exp(-(s * .64 % 1) * 2)
+    col = _mx(_mx(c(0), c(1), suave(f * 1.5 - .1)), c(2), suave(f * 2.2 - 1.2 + .3 * math.sin(s * .3)))
+    return _lv(_mx(col, c(0), .16 * p * (1 - f)), .74 + .2 * p * (1 if _FONDO[k] == 2 else .55) + .05 * _ru(k, s * 5))
+
+
+def es_478(c, k, s):                   # 4 segundos entra el aire, 7 se queda, 8 sale: se llena del fondo a ti y se vacía
+    e, f = s % 19, _FONDO[k]
+    if e < 4:
+        v = suave(e / 4 * 1.7 - (2 - f) * .35)
+    elif e < 11:
+        v = 1
+    else:
+        v = 1 - suave((e - 11) / 8 * 1.6 - f * .3)
+    col = _mx(_mx(c(0), c(1), v), c(2), _ent(e, 4, 11.5, 1.2) * .8)
+    return _lv(col, .5 + .5 * v)
+
+
+def es_tren(c, k, s):                  # en un tren de noche: pasan las luces de las estaciones por la ventana
+    n, e = divmod(s, 24)
+    lado = 1 if k > 2 else 0
+    col = _lv(_mx(c(0), c(1), _ru(k, s / 5)), .58)
+    p = (s * .5 + (_FONDO[k] if lado else -_FONDO[k] - .4) * .3) % 1
+    col = _mx(col, c(2), .85 * _ga(p - .5, .11) * (1 - _ent(e, 14, 20, 1)) * (_az(math.floor(s * .5), 3) > .25))
+    return _mx(col, c(3), .85 * _ent(e, 14.5 + k * .12, 19.5 + k * .12, .6))             # una estación
+
+
+def es_neon_noche(c, k, s):            # tubos de neón bajo la cama: se corren lentísimo y uno respira
+    x = s * .09
+    a = _fila(c, x + (0, .35, .7, 1.4, 1.75, 2.1)[k])
+    return _lv(a, .72 + .28 * _on(s, 7, _FONDO[k] * .22))
+
+
+# ---------------- día a día ----------------
+def es_entrenar(c, k, s):              # 40 segundos de ejercicio y 20 de descanso; avisa los últimos 3
+    e = s % 60
+    if e < 40:
+        col = _lv(_mx(c(0), c(1), suave(.5 + .5 * math.sin(s * 3.2 - _FONDO[k] * 1.1))), 1)
+        return _mx(col, c(3), .85 * math.exp(-((e % 1) * 4))) if e >= 37 else col
+    q = e - 40
+    col = _lv(c(2), 1 if k < 6 * (1 - q / 20) else .45)                                 # el descanso se va gastando foco a foco
+    return _mx(col, c(3), .85 * math.exp(-((e % 1) * 4))) if q >= 17 else col
+
+
+def es_reloj30(c, k, s):               # cada foco son 5 minutos: se van apagando; al final avisa
+    if s >= 1800:
+        return _mx(_lv(c(2), .55), c(1), _on(s, 2.4, _FONDO[k] * .15)) if s < 1860 else _lv(c(2), .7)
+    queda = (1800 - s) / 300 - (5 - k)
+    viva = max(0.0, min(1.0, queda))
+    late = .86 + .14 * _on(s, 4) if 0 < queda < 1 else 1
+    return _mx(_lv(c(3), .42), _lv(_mx(c(1), c(0), viva), late), 1 if viva > 0 else 0)
+
+
+def es_leer_lluvia(c, k, s):           # blanco tibio para leer cerca tuyo; al fondo, lluvia
+    if _FONDO[k] == 0:
+        return c(0)
+    if _FONDO[k] == 1:
+        return _lv(c(1), .84)
+    return _gotas(_lv(_mx(c(2), c(3), _ru(k, s / 5)), .62), c(4), k, s, .9, .55)
+
+
+def es_manana(c, k, s):                # sol de la mañana: claro cerca, cielo al fondo, y la luz que se mueve apenas
+    if _FONDO[k] == 2:
+        return _lv(_mx(c(1), c(2), _on(s, 18, k * .3)), .92)
+    return _mx(c(0), c(3), .75 * suave(_ru(k, s / 9) * 1.5 - .3))
+
+
+_G, _PL, _LL, _U, _AT, _NO, _DD = "Pieza gamer", "Playa con estilo", "Lluvia y truenos", "Una sola luz", "Al atardecer", "Para la noche", "Para el día a día"
+ESCENAS += [
+    ("teclado", "Teclado RGB", "La ola de colores de un teclado, con teclas que se marcan solas", _G, es_teclado, "ff2060 ff8020 30e070 20c0ff 6040ff d030f0", 100),
+    ("cyber", "Calle cyberpunk", "Carteles de neón, uno con falla, y pasa un auto volador", _G, es_cyber, "ffd020 ff2880 7030ff 20d8f0 e8f4ff", 100),
+    ("arcade", "Arcade", "El comecocos arranca de los fantasmas y después los persigue", _G, es_arcade, "ffe020 ff3030 ff80c0 20e0f0 2030ff c0c8ff", 100),
+    ("cargando", "Subir de nivel", "La barra se llena foco a foco, celebra y cambia de color", _G, es_cargando, "20c8ff 40e080 b040ff ff5060 fff0d0", 100),
+    ("portal", "Portales", "Algo entra por el portal azul y sale por el naranjo", _G, es_portal, "2080ff ff7818 5030a0 e8f0ff", 100),
+    ("codigo", "Código verde", "Líneas que caen del fondo hacia ti, con la punta brillante", _G, es_codigo, "20f060 087858 d8ffc0", 100),
+    ("jefe", "Jefe final", "Late cada vez más rápido, silencio, y victoria dorada", _G, es_jefe, "a01040 6020c0 ff3028 ffc040 ff8030", 100),
+    ("hiper", "Salto al hiperespacio", "Las estrellas aceleran y llegas a otro planeta", _G, es_hiper, "2028a0 4050f0 d8ecff ff5090 9040f0 20d0b0 ffb050", 100),
+    ("vidas", "Vida y maná", "Rojo a un lado, azul al otro: bajan, y una poción los llena", _G, es_vidas, "ff2838 2070ff 502878 ffd8b0 60f0a0", 100),
+    ("vapor", "Vaporwave", "Rosado y celeste que giran al revés uno del otro", _G, es_vapor, "ff60b0 40d0f0 8040e8", 100),
+    ("nave", "Puente de mando", "Paneles, un radar que da la vuelta y a veces una alerta", _G, es_nave, "1060d0 20c8c0 d0f8ff ff3830", 100),
+
+    ("palmeras", "Sol entre las palmeras", "La luz entra por las hojas, que se mecen con el viento", _PL, es_palmeras, "109880 30b870 ffb850 ff8850", 100),
+    ("espuma", "Espuma en la arena", "La ola entra turquesa, deja espuma y se devuelve", _PL, es_espuma, "20d0c8 1078d8 ffc078 f09060 f0fcff", 100),
+    ("hamaca", "Hamaca", "Un vaivén lento entre el mar y el atardecer", _PL, es_hamaca, "18b8c8 ff7868 ffd898", 100),
+    ("tiki", "Bar en la playa", "Antorchas en las puntas, barra turquesa y un trago que pasa", _PL, es_tiki, "ff6820 ffa840 18c0b0 2080d0 ff4890", 100),
+    ("plancton", "Mar que brilla", "De noche, la ola enciende el agua en celeste", _PL, es_plancton, "1030a0 204898 20c8f0 c0fff0", 100),
+    ("medusas", "Medusas", "Dos medusas se abren y se cierran mientras cruzan", _PL, es_medusas, "1838b0 3050c8 ff70c0 a070ff", 100),
+    ("faro", "Faro", "La luz del faro da la vuelta sobre el mar de noche", _PL, es_faro, "142c98 186088 ffe0a8", 100),
+
+    ("truenos", "Tormenta con truenos", "Nubes moradas, lluvia y rayos que caen donde quieren", _LL, es_truenos, "202c90 482890 5890d8 e4ecff 8868f0", 100),
+    ("lampara_tormenta", "Tormenta desde la cama", "Tu lámpara prendida, y los rayos lejos, al fondo", _LL, es_lampara_tormenta, "ffb868 e88850 283498 502c98 c8d8ff", 100),
+    ("aguacero", "Aguacero", "Cortinas de agua que pasan del fondo hacia ti", _LL, es_aguacero, "1c3ca0 2088b0 80d0f0 a8a0ff", 100),
+    ("charcos", "Neón en los charcos", "Letreros de colores que tiemblan con cada gota", _LL, es_charcos, "ff3078 8030e0 20a0f0 6040f0 f040a0 ff8038", 100),
+    ("auto_lluvia", "Autos bajo la lluvia", "Pasan por la ventana: luces blancas, y después las rojas", _LL, es_auto_lluvia, "203090 305898 78a8e0 fff0d0 ff2420", 100),
+    ("escampa", "Escampó", "Llueve, sale el sol por el fondo y vuelve a nublarse", _LL, es_escampa, "3858a8 407c98 a0c8f0 ffb050 ff8878", 100),
+
+    ("vela_sola", "Una vela", "Una sola llama, cerca, en la oscuridad", _U, es_vela_sola, "ffa048", 100),
+    ("farol", "Farol de la esquina", "Solo, al fondo, y de repente falla", _U, es_farol, "ffa040 482890", 100),
+    ("camina", "Luz que pasea", "Una sola luz se queda un rato en cada foco y sigue", _U, es_camina, "ffb070 ff6888 8060f0 40a8e0", 100),
+    ("respuesta", "Alguien contesta", "Tu luz prendida, y a lo lejos otra que a veces responde", _U, es_respuesta, "ffb468 5878ff e060b0", 100),
+    ("ventana", "Ventana del frente", "Siempre hay una sola ventana despierta", _U, es_ventana, "ffc078 70a8ff ff9050 c080f0", 100),
+
+    ("tarde_entera", "Atardecer de 30 minutos", "Parte dorado y termina en noche azul, sin que te des cuenta", _AT, es_tarde_entera, "ffc878 ff9848 f8605c c84890 6840b8 2840a0", 100),
+    ("cielo_fuego", "Cielo en llamas", "Nubes rojas y naranjas que se van poniendo moradas", _AT, es_cielo_fuego, "e83c38 ff7c30 7c38b0 ffc860", 100),
+    ("ultimo_rayo", "Último rayo", "Una franja de sol cruza la pared y se apaga al fondo", _AT, es_ultimo_rayo, "ffc058 ff6868 8848a8 4848b0", 100),
+    ("sol_mar", "El sol se mete al mar", "Baja por el fondo y su reflejo tiembla en el agua", _AT, es_sol_mar, "ffb040 ff5c40 4868c8 6838a0", 100),
+    ("carretera", "En auto a la playa", "El sol pasa entre los árboles, de un solo lado", _AT, es_carretera, "ffc868 ff8838 a04880 486098", 100),
+    ("ciudad_prende", "La ciudad se prende", "Hora azul, y las luces aparecen de a una", _AT, es_ciudad_prende, "2c50d0 7048c8 ffb858 ff8848", 100),
+
+    ("estrellas", "Cielo estrellado", "Azul hondo, estrellas que titilan y un satélite que cruza", _NO, es_estrellas, "182c98 40289c e8ecff ffd8a0", 100),
+    ("lofi_noche", "Lofi de madrugada", "Ámbar a un lado, violeta al otro, al ritmo de un vinilo", _NO, es_lofi_noche, "ffa050 d04890 6038d0", 100),
+    ("478", "Respirar para dormir", "Inhala 4, sostén 7, bota 8: sigue la luz", _NO, es_478, "3838a0 9068d0 ffa888", 100),
+    ("tren", "Tren de noche", "Pasan los faroles por la ventana, y a veces una estación", _NO, es_tren, "1c3490 382c88 ff9838 ffe0b8", 100),
+    ("neon_noche", "Neón lento", "Colores de neón que se corren muy despacio", _NO, es_neon_noche, "e03098 7030e8 2068f0 18b8c0", 100),
+
+    ("manana", "Mañana con sol", "Blanco claro cerca y cielo celeste al fondo", _DD, es_manana, "fff0dc 60b8ff 88d0f0 ffd090", 100),
+    ("leer_lluvia", "Leer con lluvia", "Blanco tibio donde estás tú, lluvia al fondo", _DD, es_leer_lluvia, "ffdcb0 ffb878 2c50b0 3c7ca0 a8d0ff", 100),
+    ("entrenar", "Entrenar 40 y descansar 20", "Rojo dale, turquesa descansa; avisa los últimos 3 segundos", _DD, es_entrenar, "ff3020 ff8020 20d0b0 fff0d8", 100),
+    ("reloj30", "Cuenta de 30 minutos", "Se apaga un foco cada 5 minutos; al final avisa en rosado", _DD, es_reloj30, "30c8b0 ff9040 f04898 3030a0", 100),
+]
+_N0 = "000001*0"
+_QUIETAS += [
+    ("setup", "Setup morado y cian", "Cian cerca, fucsia al fondo y morado entremedio", _G, "20d0f0 6040ff f030b0 f030b0*.9 6040ff 20d0f0", 100),
+    ("streamer", "En vivo por cámara", "Blanca para la cara y neón para el fondo", _G, "ffe4cc ffe4cc*.85 8030ff 20b0ff e030a0*.9 ffe4cc", 100),
+    ("dragon", "Guarida del dragón", "Rojo y brasa, con una luz verde al fondo", _G, "ff3018 c81828*.85 20d078 601878*.75 d82828*.85 ff7820", 100),
+    ("toxico", "Verde tóxico", "Verde ácido contra morado", _G, "80f020 30c850*.85 6020c0*.85 8030e8*.85 5028b0*.8 a8f030", 100),
+    ("consola", "Consola retro", "Cada foco, un botón del control", _G, "ff3840 ffc828 30c868 3870f8 a048e8 ff8028", 100),
+
+    ("malibu", "Tarde en Malibú", "Durazno, rosado y celeste de piscina", _PL, "ffb080 ff7890 58b8f0 38c8e0 ff88a8 ffc890", 100),
+    ("bali", "Villa en Bali", "Verde selva, madera tibia y flor coral", _PL, "ffb868 28a870 108c78*.85 ff6858 28a870 ffb868", 100),
+    ("surf", "Tabla de surf", "Amarillo, coral y turquesa, como de los 70", _PL, "ffc838 ff7040 f04868*.9 2080c0*.9 20c0b8 ffe0a0", 100),
+
+    ("una_cerca", "Solo la de cerca", "Un foco cálido, los otros cinco apagados", _U, f"ffb870 {_N0} {_N0} {_N0} {_N0} {_N0}", 100),
+    ("una_fondo", "Solo la del fondo", "Un foco cálido allá al fondo, y nada más", _U, f"{_N0} {_N0} ffa858 {_N0} {_N0} {_N0}", 100),
+    ("una_azul", "Soledad", "Una luz azul al fondo, en la oscuridad", _U, f"{_N0} {_N0} {_N0} 3058ff {_N0} {_N0}", 100),
+    ("una_roja", "Cuarto rojo", "Un foco rojo, y el resto en negro", _U, f"{_N0} ff2020 {_N0} {_N0} {_N0} {_N0}", 100),
+    ("una_neon", "Letrero prendido", "Un rosado fuerte y apenas un morado al lado", _U, f"{_N0} {_N0} ff3098 5028c0*.5 {_N0} {_N0}", 100),
+    ("una_luna", "Luna por la ventana", "Luz fría de un solo lado", _U, f"{_N0} {_N0} {_N0} 5070d0*.55 b8d0ff {_N0}", 100),
+
+    ("durazno_lila", "Durazno y lila", "El cielo justo después del sol", _AT, "ffb078 ff8878 c070c8 9068d0 f07890 ffc088", 100),
+    ("sol_rojo", "Sol rojo", "Una bola roja al fondo, con el cielo morado", _AT, "ffa050 c04890*.85 ff3820 ff3820 8840a8*.85 ff9048", 100),
+    ("terraza", "Once en la terraza", "Dorado para conversar, con un rosado de fondo", _AT, "ffc880 ffb060 f07068 e06088*.9 ffb060 ffc880", 100),
+
+    ("lampara_azul", "Lámpara y noche", "Una luz cálida cerca y noche azul al fondo", _NO, "ffb468 6848b8*.65 2038a0*.75 2038a0*.75 3848b8*.7 e08850*.75", 100),
+    ("estudio_noche", "Estudiar de noche", "Blanca donde trabajas, índigo alrededor", _NO, "ffecd4 ffdcb0*.85 4038c0*.8 4038c0*.8 5848d0*.8 ffecd4", 100),
+    ("madrugada", "Tres de la mañana", "Índigo, violeta y un poco de rosado", _NO, "a050c8*.8 5838c0*.8 2438a8*.8 2438a8*.8 5838c0*.8 e86098*.85", 100),
+
+    ("ordenar", "Ordenar la pieza", "Blanca fuerte, con un celeste que despierta", _DD, "fff4e8 fff4e8 80d0f8 80d0f8 fff4e8 fff4e8", 100),
+    ("comer", "Comer en la pieza", "Dorada y clara, que todo se vea rico", _DD, "ffd8a0 ffd8a0 ffa860*.85 ffa860*.85 ffd8a0 ffd8a0", 100),
+]
+SUB_ESCENAS_NUEVAS = {_G: "Con todo el setup prendido", _PL: "Mar, sol y palmeras, cada una con su movimiento", _LL: "Con la pieza oscura y la ventana mojada",
+                      _U: "Un foco prendido y el resto apagado", _AT: "El sol bajando, de muchas formas", _NO: "Oscuras pero con color, para estar despierto tranquilo"}
+# En estas la oscuridad es parte del dibujo: lo que va bajito se queda bajito (ver a_la_pieza)
+CON_SOMBRA = {"es_" + x[0] for x in ESCENAS if x[3] in (_LL, _U, _NO)} | {"es_" + x[0] + "_f" for x in _QUIETAS if x[3] in (_U, _NO)} | {
+    "es_" + x for x in "arcade codigo jefe hiper vidas cargando plancton faro ciudad_prende ultimo_rayo reloj30 leer_lluvia lampara_tormenta".split()}
+
+
 SUB_ESCENAS = {"Ternura": "Colores tiernos y todo muy lento", "Noche de a dos": "Bajita y cálida, para quedarse ahí", "Para juntarse": "Con onda, pero se puede conversar",
-               "Para prenderse": "Cuando ya están todos de pie", "Con estilo": "Quietas. Cada foco tiene su color y su fuerza", "Para el día a día": "Las que sirven todos los días"}
+               "Para prenderse": "Cuando ya están todos de pie", "Con estilo": "Quietas. Cada foco tiene su color y su fuerza", "Para el día a día": "Las que sirven todos los días", **SUB_ESCENAS_NUEVAS}
 for _clave, _nom, _desc, _grupo, _cols, _bri in _QUIETAS:
     _k6, _clave = _P(_cols), "es_" + _clave + "_f"
     EFECTOS[_clave] = (_nom, "", _grupo, _desc, _k6, hacer_fijo("012345", _k6), 0.3, False)
@@ -4200,7 +4699,11 @@ for _clave, _nom, _desc, _grupo, _fn, _cols, _bri in ESCENAS:
 ANIMOS = {"Romántica": ["Abrazo", "Respirar juntos", "Pétalos", "Luna y piel", "Algodón de azúcar", "Vals", "Dos velas", "Susurro", "Corazón tranquilo", "Vino tinto", "Terciopelo"],
           "Relajo": ["Domingo en la cama", "Algodón de azúcar", "Después de la chimenea", "Lluvia en la ventana", "Fiesta en la piscina", "Lámpara de lava", "Planetas", "Gota de tinta", "Vals", "Abrazo"],
           "Amigos": [x[1] for x in ESCENAS if x[3] in ("Para juntarse", "Para prenderse")],
+          "Gamer": [x[1] for x in ESCENAS if x[3] == _G],
+          "Noche": [x[1] for x in ESCENAS if x[3] in (_NO, _LL)] + ["Mar que brilla", "Faro", "Medusas", "Luz que pasea"],
           "Loca": ["Cambio de escena", "Parque de diversiones", "La ola", "Perreo suave", "Bar de neón", "Caleidoscopio", "Carrusel", "Olas que chocan", "Pinball", "Contagio", "Dominó", "Batalla"]}
+for _clave, _v in [(x, v) for x, v in EFECTOS.items() if x in FIJOS and v[2] in (_G, _PL, _AT, _NO)]:
+    EFECTOS[_clave] = EFECTOS.pop(_clave)              # primero las que se mueven, después las quietas
 assert all(x in CLASE_VIVA for a in ANIMOS.values() for x in a)
 for _clave in ("p_despertar", "p_buenas_noches"):      # estos dos ya servían para todos los días
     EFECTOS[_clave] = (*EFECTOS[_clave][:2], "Para el día a día", *EFECTOS[_clave][3:])
@@ -4505,6 +5008,8 @@ def a_la_pieza(cols, modo):
     """Los colores de los focos (todos juntos) -> lo que se le manda a cada ampolleta."""
     if modo in BAJITOS:
         return [escala(c, BAJITOS[modo] / 100) for c in cols]
+    if modo in CON_SOMBRA:
+        return [tuple(255 * (max(c) / 255) ** .55 * (max(0.0, v) / max(c)) ** 1.15 for v in c) if max(c) > 0 else NEGRO for c in cols]
     ahora, tope = time.time(), max(max(c) for c in cols) / 255
     if POT["modo"] != modo:
         POT.update(modo=modo, tope=max(tope, .4), t=ahora)

@@ -1,6 +1,6 @@
 "use strict";
 // La página. No sabe cómo se manejan las luces: eso lo hace motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION='18';
+const VERSION='19';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -317,6 +317,9 @@ const PALETAS = {
   'Amigos': ['ff5040 3850f0 ffb050', 'e83090 4838d8 ff8040 ffe8d0', '1850d0 30d8d8 ff6098', 'ff7050 ffc050 e040a0 40c8c0', '7030e0 f030a0 ffa040', 'ff8830 d83870 5040d0 ffd890', '10a0b0 ff6c20 ffd078', 'f04080 ffb848 30c8b0', '6030c8 30a0e8 ffa860', 'c02880 ff7848 48d0c0'],
   'Loca': ['ff2028 1838f8 ffb830', 'ff3c98 38d0f0 6028e0', '48e080 a030f0 ff5040', 'ff6018 7018f0 20d0c0', 'ffd030 f02080 2048f0', 'e020c0 20e0b0 ffa020', 'ff1848 ffc020 20a0ff', '9028ff b8f030 ff4080'],
 };
+PALETAS.Gamer = ['ff2880 20d0f0 7030ff', '20c8ff 40e080 b040ff', 'ff3028 6020c0 ffc040', '80f020 6020c0 20d0c0', 'ff60b0 40d0f0 8040e8', '2080ff ff7818 8040d0', 'ffe020 ff3060 2050ff', '20f080 1080ff d030f0'];
+PALETAS.Noche = ['2838a8 ffb468 6848b8', '182c98 4868d0 c8d8ff', 'ffa050 c04890 5838c0', '3040c8 ff3078 20a0f0', '482890 8868f0 ffb070', '1c3ca0 2088b0 a8a0ff', 'a050c8 3848d0 ff8888'];
+PALETAS['Una luz'] = ['ffb468', 'ff9848', '4868ff', 'ff3098', 'ff2828', '9050f0', 'b8d0ff', '28c8c0'];
 PALETAS.Fija = [...PALETAS.Amigos, ...PALETAS['Romántica'], ...PALETAS.Relajo, ...PALETAS.Loca];
 const FOCO = h => { const v = deHex(h).map(x => Math.pow(x / 255, 2.2)), m = Math.max(...v); return v.map(x => x / m * 255); };   // de color de pantalla a ampolleta
 const fuerza = (c, f) => c.map(v => Math.round(v * f * f * f));
@@ -332,8 +335,8 @@ const SABE = [
   ['naranjo naranja anaranjado', 'ff8028 ffa040 f05020'], ['amarillo amarilla limon', 'ffd030 ffe070 f0a020'], ['dorado oro champana champagne', 'ffb858 ffd898 e08830'], ['turquesa calipso menta', '30d0c0 80e8d0 1898a8'],
   ['blanco blanca clara claro', 'fff0e0 ffe0c0 ffd0a0'], ['cafe chocolate canela', 'd07838 a04828 ffb880'], ['durazno melon', 'ffb08c ff9078 ffd0b0'],
   ['mar playa oceano isla costa', '2078d8 38c8d0 ffd098', 'Relajo'], ['caribe tropical tropico hawaii brasil', '20c8c0 ff6850 ffc040', 'Amigos'], ['atardecer ocaso crepusculo', 'ff9040 f05868 8848c0', 'Relajo'],
-  ['amanecer', 'ffb888 f890a8 88a8f0', 'Relajo'], ['bosque selva jardin planta plantas', '209058 70c068 ffc878', 'Relajo'], ['lluvia tormenta', '4870c0 5898b8 c8e0ff', 'Relajo'], ['nieve hielo invierno frio', 'b0d8ff 5090f0 e8f4ff', 'Relajo'],
-  ['espacio galaxia universo estrellas planeta luna', '5028c0 2848d8 e058c0', 'Relajo'], ['noche medianoche', '3838b8 6830b8 ffb070'], ['fogata chimenea velas vela', 'e04828 ff8838 ffd090', 'Relajo'], ['verano piscina', '28b8e0 ff7890 ffd860', 'Amigos'],
+  ['amanecer', 'ffb888 f890a8 88a8f0', 'Relajo'], ['bosque selva jardin planta plantas', '209058 70c068 ffc878', 'Relajo'], ['lluvia tormenta trueno rayo relampago', '4870c0 6848c0 c8e0ff', 'Noche'], ['nieve hielo invierno frio', 'b0d8ff 5090f0 e8f4ff', 'Relajo'],
+  ['espacio galaxia universo estrellas planeta luna', '5028c0 2848d8 e058c0', 'Relajo'], ['noche medianoche madrugada lofi', '3838b8 6830b8 ffb070', 'Noche'], ['fogata chimenea velas vela', 'e04828 ff8838 ffd090', 'Relajo'], ['verano piscina', '28b8e0 ff7890 ffd860', 'Amigos'],
   ['otono', 'e07028 c83830 f0b048', 'Relajo'], ['primavera flor flores', 'ff90b8 88d070 ffe090', 'Relajo'], ['desierto marte', 'e07040 ffb070 9858b0'], ['aurora', '40e090 28b0b0 9050e8', 'Relajo'],
   ['tokio neon cyberpunk futuro', 'ff3098 30c8f0 6828d8', 'Amigos'], ['las vegas casino', 'ffb840 f02838 a030d0', 'Loca'], ['halloween terror miedo', 'ff6818 6020b8 50c030', 'Loca'], ['navidad pascua', 'e02838 28a850 ffc868', 'Amigos'],
   ['mango', 'ffb030 ff7828 f04038'], ['sandia frutilla cereza', 'ff3858 ff8098 50c878'], ['vino uva', 'a02050 d84060 ffb078', 'Romántica'], ['algodon azucar chicle dulce tierno tierna ternura', 'ff98c0 c0a8ff ffd0b0', 'Romántica'],
@@ -341,6 +344,7 @@ const SABE = [
   ['relajo relajar relajada tranquilo tranquila calma paz dormir descansar leer meditar yoga suave chill siesta', 'ffb080 a090e0 70a8d8', 'Relajo'],
   ['amigo amigos amigas previa junta cumple cumpleanos asado brindis conversar', 'ff7050 e040a0 ffc058', 'Amigos'],
   ['fiesta carrete disco loco loca perreo reggaeton bailar baile rave electronica techno', 'ff2890 4040f0 ffb030', 'Loca'],
+  ['gamer juego jugar videojuego play consola setup stream', 'ff2880 20d0f0 7030ff', 'Gamer'], ['soledad solo sola lampara vela triste', 'ffb468 4868ff 9050f0', 'Una luz'],
   ['fijo fija quieto quieta', '', 'Fija'], ['lento lenta', '', 'Relajo'], ['rapido rapida fuerte energia', '', 'Loca'],
 ].map(([p, c, a]) => [new Set(p.split(' ')), c ? c.split(' ') : [], a]);
 let PEDIDO = '', DICE = '';
@@ -353,18 +357,21 @@ function entender(txt) {
 function inventar(dejar) {                 // dejar: 'colores' o 'mov' = se queda con eso y cambia lo otro
   const antes = INV && INV.base ? INV : null, e = PEDIDO ? entender(PEDIDO) : {};
   DICE = PEDIDO && !e.hay ? 'Esas palabras no las conozco, así que improvisé. Prueba con colores, lugares o momentos.' : '';
-  let animo = ESTILO !== 'Sorpresa' ? ESTILO : e.animo || uno(['Romántica', 'Relajo', 'Amigos', 'Loca', 'Fija']);
+  let animo = ESTILO !== 'Sorpresa' ? ESTILO : e.animo || uno(['Romántica', 'Relajo', 'Amigos', 'Loca', 'Fija', 'Gamer', 'Noche', 'Una luz']);
   if (dejar && antes) animo = antes.animo;
   const base = dejar === 'colores' && antes ? antes.base : (e.pal && e.pal.length ? e.pal : uno(PALETAS[animo].filter(p => !antes || p !== antes.de)).split(' ')).map(variar);
   let cols, mov = 'Fijo';
-  if (animo === 'Fija') {                  // cada foco con su color y su fuerza: el fondo más hondo, un acento
+  if (animo === 'Una luz') {               // un solo foco prendido, cada vez en otra parte
+    const k = Math.floor(Math.random() * 6);
+    cols = [0, 1, 2, 3, 4, 5].map(j => j === k ? FOCO(uno(base)).map(Math.round) : [0, 0, 0]);
+  } else if (animo === 'Fija') {                  // cada foco con su color y su fuerza: el fondo más hondo, un acento
     const dib = uno(['012102', '001120', '010012', '021120', '011022', '012210', '100021']), f = uno([[1, .9, .75, .75, .9, 1], [.75, .9, 1, 1, .9, .75], [1, .8, .7, .7, .8, 1], [.7, .75, .8, .9, 1, 1]]);
     cols = [...dib].map((j, i) => fuerza(FOCO(base[+j % base.length]), f[i]));
   } else {
     cols = base.map((h, i) => fuerza(FOCO(h), i === 0 && (animo === 'Romántica' || animo === 'Relajo') ? .8 : animo === 'Romántica' || animo === 'Relajo' ? .93 : 1));
     mov = dejar === 'mov' && antes ? antes.mov : uno(D.vivos[animo].filter(m => !INV || m !== INV.mov));
   }
-  const calma = animo === 'Romántica' || animo === 'Relajo';
+  const calma = ['Romántica', 'Relajo', 'Noche', 'Una luz'].includes(animo);
   usarInvento({ nombre: uno(calma ? SUAVES : COSA) + ' ' + uno(calma ? COMO2 : COMO), cols, mov, base, animo });
 }
 function usarInvento(g) { INV = g; guardar('invento', g); tocado = 0; tFoto = 0; Motor.mio(g.cols, g.mov); if (S.actual === 'mi_efecto') onEstado({}); }
@@ -385,7 +392,7 @@ function pintaPanel() {
   const b = (a, t, si) => `<button data-a="${a}"${si === undefined ? '' : ` aria-pressed="${si}"`}>${t}</button>`;
   if (PANEL === 'inventar') {
     p.innerHTML = `<form id="pedido"><label for="idea">¿Qué quieres ver?</label><div><input id="idea" type="text" maxlength="80" autocomplete="off" enterkeyhint="go" placeholder="noche en la playa con mi pareja" value="${esc(PEDIDO)}"><button>Crear</button></div></form>` +
-      (DICE ? `<p role="status">${DICE}</p>` : '') + '<div class="accs tres">' + ['Sorpresa', 'Romántica', 'Relajo', 'Amigos', 'Loca', 'Fija'].map(x => b('estilo:' + x, x, x === ESTILO)).join('') + '</div><div class="accs">' +
+      (DICE ? `<p role="status">${DICE}</p>` : '') + '<div class="accs tres">' + ['Sorpresa', 'Romántica', 'Relajo', 'Amigos', 'Loca', 'Gamer', 'Noche', 'Una luz', 'Fija'].map(x => b('estilo:' + x, x, x === ESTILO)).join('') + '</div><div class="accs">' +
       b('inv:mov', 'Otros colores') + (INV && INV.mov !== 'Fijo' ? b('inv:colores', 'Otro movimiento') : '') + b('guardar', 'Guardar') + '</div>';
     $('pedido').onsubmit = e => { e.preventDefault(); PEDIDO = $('idea').value.trim(); $('idea').blur(); ESTILO = 'Sorpresa'; inventar(); pintaPanel(); };
     return;
