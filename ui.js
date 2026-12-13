@@ -1,6 +1,6 @@
 "use strict";
 // La página. No sabe cómo se manejan las luces: eso lo hace motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION='19';
+const VERSION='20';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -152,7 +152,9 @@ function pintaLista() {
     h += ks.length ? `<section><h2>Favoritos</h2><p class="sub">Los que guardaste con la estrella</p><div class="grid">${ks.map(tarjeta).join('')}</div></section>`
       : GUARDADOS.length ? '' : '<p class="vacio">Todavía no guardas ninguno. Toca la estrella de una luz y aparece aquí.</p>';
   } else if (TAB !== 'Crear') {
-    for (const g of D.categorias.find(c => c[0] === TAB)[1])
+    const gs = D.categorias.find(c => c[0] === TAB)[1];
+    if (gs.length > 4) h += `<div id="atajos" role="group" aria-label="Ir a un grupo">${gs.map(g => `<button class="atajo" data-g="${esc(g)}">${esc(g)}</button>`).join('')}</div>`;
+    for (const g of gs)
       h += bloque(g, D.sub[g], Object.keys(D.efectos).filter(k => D.efectos[k][2] === g && !ESCONDIDOS.has(k)));
   }
   $('lista').innerHTML = h; mirar($('lista'));
@@ -172,6 +174,8 @@ $('pestanas').onclick = e => {
 };
 let tBuscar; $('buscar').oninput = () => { clearTimeout(tBuscar); tBuscar = setTimeout(pintaLista, 150); };
 $('lista').onclick = e => {
+  const at = e.target.closest('.atajo');
+  if (at) return scrollTo({ top: document.querySelector(`section[data-g="${at.dataset.g}"]`).getBoundingClientRect().top + scrollY - $('pestanas').offsetHeight - 12, behavior: QUIETO_PAGINA ? 'auto' : 'smooth' });
   const card = e.target.closest('.card'), mas = e.target.closest('.mas');
   if (mas) {
     const s = mas.closest('section'), g = s.dataset.g, cerrar = ABIERTOS.has(g);

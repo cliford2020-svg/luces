@@ -3,7 +3,7 @@
 Queda SIEMPRE conectado a las luces y cambia de efecto al instante leyendo modo.txt
 (lo escribe control_luces.py, la página del celular).
 Uso directo:  python3 efectos.py <efecto>"""
-import asyncio, builtins, colorsys, math, os, random, sys, time
+import asyncio, builtins, colorsys, math, os, random, re, sys, time
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 ARCHIVO_MODO = os.path.join(AQUI, "modo.txt")
@@ -4709,6 +4709,1097 @@ for _clave in ("p_despertar", "p_buenas_noches"):      # estos dos ya servían p
     EFECTOS[_clave] = (*EFECTOS[_clave][:2], "Para el día a día", *EFECTOS[_clave][3:])
 
 
+# ======================================================================
+#  LOS 500: DÍA A DÍA, PAREJA Y NOCHE
+#  Cada renglón es  nombre | movimiento | colores.  Un mismo movimiento se usa pocas veces, y cada vez cambia de sentido,
+#  de velocidad y de colores.  Con "=" el efecto es quieto: 3 colores (cerca, medio, fondo) o 6 (uno por foco).
+# ======================================================================
+TINTES = dict(x.split(":") for x in """blanco:fff0e0 marfil:fff6ea crema:ffe4c4 hueso:ffdcb0 vainilla:ffd8a0 miel:ffb850 ámbar:ffa040 dorado:ffc058 naranjo:ff8028
+mandarina:ff6820 durazno:ffac80 salmón:ff8c78 coral:ff6858 ladrillo:d84c30 terracota:e87444 canela:d07838 caramelo:f09848 rojo:ff2028 cereza:e02048 rubí:d01840 vino:981c44
+frambuesa:f03070 fucsia:ff2890 rosa:ff80a8 rosado:ff9cc0 palo-rosa:f0a0a8 chicle:ff60b8 magenta:e030c0 orquídea:c858d8 lila:c4a0ff lavanda:a888ff violeta:8040f0 morado:6c30d8
+uva:5c20a8 berenjena:481880 índigo:3c30c8 azul:2050f0 marino:1c34a8 medianoche:182890 cobalto:1c50e0 celeste:58b8f8 cielo:88d0ff hielo:d0ecff acero:5078c8 petróleo:107890
+turquesa:20d0c8 calipso:20b8d8 agua:70e0e0 menta:70e8b8 verde:30c868 esmeralda:18a878 musgo:589840 oliva:98a030 lima:a8e838 limón:ffe040 amarillo:ffd028 pera:d0e060 jade:28c098
+luna:b8d0ff brasa:c83820 arena:ffcc90 nada:000001""".split())
+
+
+def _tinte(t):
+    n, _, f = t.partition("*")
+    return TINTES[n] + ("*0" if n == "nada" else "*" + f if f else "")
+
+
+_lado = lambda k: 1 if k > 2 else 0
+_ds = lambda s, per: divmod(s, per)
+
+
+# ---- suaves, para cualquier momento ----
+def nv_marea(c, k, s):
+    v = .5 + .5 * math.sin(s * .5 + _FONDO[k] * 1.15 + _lado(k) * .5)
+    return _lv(_mx(_mx(c(0), c(1), suave(v)), c(2), max(0, v - .78) / .22 * .8), .74 + .26 * v)
+
+
+def nv_diagonal(c, k, s):
+    x = (_lado(k) * 1.5 + _FONDO[k] * .9 - s * .28) % 3
+    return _mx(_mx(c(0), c(1), suave(x)), c(2), suave(x - 1) * (1 - suave(x - 2))) if x < 2 else _mx(c(2), c(0), suave(x - 2))
+
+
+def nv_cruce(c, k, s):
+    e = suave(_on(s, 16))
+    a, b = _ga(k - 5 * e, 1.15), _ga(k - 5 + 5 * e, 1.15)
+    return _mx(_mx(_lv(c(2), .78), c(0), a), c(1), b / (a + b + .3) if a > .1 else b)
+
+
+def nv_relevo(c, k, s):
+    n, e = _ds(s, 3.2)
+    veces = lambda q: math.floor((q + 6 - (0, 3, 1, 4, 2, 5)[k]) / 6)
+    return _mx(c(veces(n - 1) + k), c(veces(n) + k), suave(e / 2.4))
+
+
+def nv_opuestas(c, k, s):
+    n, e = _ds(s, 6)
+    v = _ent(e, .2, 5.9, 1.9) if _FONDO[k] == int(n * 2) % 3 else 0
+    return _mx(_lv(_mx(c(0), c(1), _FONDO[k] / 2), .72), c(2), v)
+
+
+def nv_remolino(c, k, s):
+    return _lv(_fila(lambda j: c(int(j) % 3), k / 2 + s * .16 + .25 * math.sin(s * .3)), .86 + .14 * _on(s, 10))
+
+
+def nv_gota(c, k, s):
+    col = _lv(_mx(c(0), c(1), _ru(k + 3, s / 9)), .72)
+    for j in range(2):
+        n = math.floor(s / 5.5) - j
+        d = _aro(k, int(_az(n, 8) * 6)) - (s - n * 5.5) * .85
+        col = _mx(col, c(2), .95 * _ga(d, .7) * max(0, 1 - (s - n * 5.5) / 6.5))
+    return col
+
+
+def nv_niebla(c, k, s):
+    a, b = _ru(5, s / 10 + k * .45), _ru(6, s / 13 + _FONDO[k] * .7 + _lado(k) * .4)
+    return _lv(_mx(_mx(c(0), c(1), suave(a * 1.8 - .4)), c(2), suave(b * 2 - .8)), .78 + .22 * a)
+
+
+def nv_ascenso(c, k, s):
+    n, e = _ds(s, 12)
+    v = suave(e / 5 * 1.8 - _FONDO[k] * .4)
+    return _mx(c(n), c(n + 1), v) if e < 9 else c(n + 1)
+
+
+def nv_espejo(c, k, s):
+    lado = _mx(c(0), c(1), _on(s, 11, _FONDO[k] * .12))
+    return _lv(lado, .85) if _FONDO[k] < 2 else _mx(lado, c(2), .5 + .5 * _on(s, 7))
+
+
+def nv_dos_ritmos(c, k, s):
+    v = _on(s, 13 if _lado(k) else 8, _FONDO[k] * .1)
+    return _lv(_mx(c(1) if _lado(k) else c(0), c(2), suave(v) * .85), .74 + .26 * v)
+
+
+def nv_destellos(c, k, s):
+    q, f = divmod(s / 4.5 + _az(k, 3) * 3, 1)
+    return _mx(_lv(_mx(c(0), c(1), _FONDO[k] / 2), .8), c(2), math.sin(math.pi * f) ** 4 * (_az(k, q, 5) > .45))
+
+
+def nv_fondo_respira(c, k, s):
+    return _lv(_mx(c(1), c(2), _on(s, 12, .08 * _lado(k))), .7 + .3 * _on(s, 12, .08 * _lado(k))) if _FONDO[k] == 2 else _lv(c(0), (.95, .84)[_FONDO[k]])
+
+
+def nv_cerca_respira(c, k, s):
+    return _lv(_mx(c(0), c(1), _on(s, 10, .1 * _lado(k))), (.72 + .28 * _on(s, 10, .1 * _lado(k))) * (1, .92)[_FONDO[k]]) if _FONDO[k] < 2 else _lv(c(2), .9)
+
+
+def nv_cinta(c, k, s):
+    n, e = _ds(s, 10)
+    x = -1 + 7 * suave(e / 8) if n % 2 < 1 else 6 - 7 * suave(e / 8)
+    ya = suave((x - k if n % 2 < 1 else k - x) + .5)
+    return _mx(_lv(_mx(c(n), c(n + 1), ya), .84), c(n + 2), .85 * _ga(k - x, .7))
+
+
+def nv_solape(c, k, s):
+    p = [_ga(_aro(k, (s * v + o) % 6), 1.35) for v, o in ((.31, 0), (-.23, 2), (.17, 4))]
+    z = sum(p) + .02
+    return _lv(tuple(sum(p[j] * c(j)[m] for j in range(3)) / z for m in range(3)), .8 + .2 * min(1, z))
+
+
+def nv_persiana(c, k, s):
+    v = suave(1.35 * _on(s, 9) - .17)
+    v = v if k % 2 else 1 - v
+    return _lv(_mx(_mx(c(0), c(1), v), c(2), .7 * 4 * v * (1 - v)), .8 + .2 * abs(2 * v - 1))
+
+
+def nv_abanico(c, k, s):
+    v = suave(_on(s, 12) * 2.3 - (2 - _FONDO[k]) * .6)
+    return _mx(_lv(c(0), .76), _mx(c(2), c(1), (2 - _FONDO[k]) / 2), v)
+
+
+def nv_hilo(c, k, s):
+    x = s * .55
+    d = _aro(k, x % 6)
+    return _mx(_lv(_mx(c(0), c(1), _on(s, 20, k / 6)), .7), c(2), _ga(d, .75))
+
+
+def nv_sol_bruma(c, k, s):
+    d = abs(k - .9 - 1.1 * math.sin(s * .28)) / 5
+    return _lv(_mx(_mx(c(0), c(1), suave(d * 1.7)), c(2), suave(d * 2 - .9 + .3 * _ru(4, s / 5))), 1 - .22 * d - .1 * _ru(k, s / 4))
+
+
+def nv_candil(c, k, s):
+    v = .78 + .22 * _ru(k + 100, s * 1.9) - .16 * max(0, _ru(k + 110, s * .8) - .6) * _ru(k, s * 4)
+    return _lv(_mx(c(k % 3), c(0), .45 * _ru(k + 120, s * .7)), v)
+
+
+def nv_chimenea(c, k, s):
+    if _FONDO[k] == 2:
+        return _lv(_mx(c(0), c(1), suave(_ru(k + 7, s * 1.6))), .8 + .2 * _ru(k, s * 2.7))
+    v = _ru(9, s * 1.3)
+    return _lv(_mx(c(2), c(0), .35 * v), .68 + (.14 + .1 * _FONDO[k]) * v)
+
+
+def nv_burbujas(c, k, s):
+    col = _lv(_mx(c(0), c(1), _FONDO[k] / 2 * .7 + .3 * _ru(k, s / 6)), .78)
+    for lado in (0, 1):
+        n, e = _ds(s + lado * 1.9, 3.8)
+        if lado == _lado(k) and _az(n, lado, 4) > .3:
+            col = _mx(col, c(2), .9 * _ga(_FONDO[k] - e * .95 + .4, .5))
+    return col
+
+
+def nv_nieve(c, k, s):
+    q, f = divmod(s / 3.6 + _az(k, 2) * 4, 1)
+    return _mx(_lv(_mx(c(0), c(1), _ru(k + 8, s / 8)), .72), c(2), .8 * (1 - f) ** 1.6 * suave(f / .22) * (_az(k, q, 1) > .35))
+
+
+def nv_hojas(c, k, s):
+    n, e = _ds(s, 4.4)
+    lado = int(n) % 2
+    x = 2.5 - e * .8
+    y = _ga(_FONDO[k] - x, .62) * (1 if _lado(k) == (lado if e < 2.2 else 1 - lado) else .25)
+    return _mx(_lv(_mx(c(0), c(1), _on(s, 14, k / 6)), .78), c(2 + int(n) % 2), .95 * y)
+
+
+def nv_cometa(c, k, s):
+    d = (s * .8 - k) % 6
+    return _mx(_lv(c(0), .66), _mx(c(2), c(1), suave(d / 1.6)), math.exp(-d * .7) * suave((6 - d) / 1.3))
+
+
+def nv_balanza(c, k, s):
+    v = suave(_on(s, 14)) if _lado(k) else 1 - suave(_on(s, 14))
+    return _lv(_mx(c(_lado(k)), c(2), .45 * (1 - v) * (_FONDO[k] / 2)), .58 + .42 * v)
+
+
+def nv_orbita(c, k, s):
+    x = s * .42 + .6 * math.sin(s * .21)
+    return _mx(_mx(_lv(c(2), .66), c(0), _ga(_aro(k, x % 6), .95)), c(1), _ga(_aro(k, (x + 3) % 6), .95))
+
+
+def nv_aurora(c, k, s):
+    x = k * .55 + .8 * math.sin(s * .23) + .5 * math.sin(s * .41 + k * .5)
+    return _lv(_fila(lambda j: c(int(j) % 3), x + s * .06), .66 + .34 * (.5 + .5 * math.sin(k * 1.3 - s * .6)) ** 1.3)
+
+
+def nv_dialogo(c, k, s):                # dos golpecitos a un lado, y del otro lado contestan
+    e = (s - (3.5 if _lado(k) else 0)) % 7
+    g = _ga(e - .8 - _FONDO[k] * .14, .42) + .8 * _ga(e - 1.9 - _FONDO[k] * .14, .6)
+    return _mx(_lv(c(2), .74), c(1) if _lado(k) else c(0), g)
+
+
+def nv_encuentro(c, k, s):              # parten lejos, se acercan, se quedan juntas un rato y vuelven a empezar
+    e = s % 22
+    j = suave(e / 9) * (1 - suave((e - 18) / 4))
+    a, b = _ga(k - 2.3 * j, .95 + .5 * j), _ga(k - 5 + 2.3 * j, .95 + .5 * j)
+    col = _mx(_mx(_lv(c(2), .62), c(0), a), c(1), b)
+    return _mx(col, _mx(c(0), c(1), .5), min(a, b) * 1.3 + .55 * _ent(e, 8, 18.5, 2) * _ga(k - 2.5, 1.7))
+
+
+def nv_luna_pasa(c, k, s):
+    x = (s / 8) % 8 - 1
+    return _mx(_lv(_mx(c(0), c(1), _on(s, 24, k * .13)), .62), c(2), _ga(k - x, .85) + .18 * _ga(k - x, 2))
+
+
+def nv_bote(c, k, s):                   # un farol que se mece en el agua
+    x = 1.1 + 1.0 * math.sin(s * .9) + .35 * math.sin(s * .57)
+    agua = _lv(_mx(c(0), c(1), .5 + .5 * math.sin(s * .7 + k * 1.4)), .68)
+    return _mx(agua, c(2), _ga(k - x, .95) + .3 * _ga(k - 5 + x * .7, .6) * _on(s, 3))
+
+
+def nv_semillas(c, k, s):               # se prenden de a una hasta llenar la pieza, y se van juntas
+    n, e = _ds(s, 17)
+    v = _ent(e, .6 + ((k * 5 + int(n)) % 6) * 1.7, 16.6, 2)
+    return _mx(_lv(c(0), .62), _mx(c(1), c(2), (k * 2 + int(n)) % 5 / 4), v)
+
+
+def nv_cuerda(c, k, s):                 # como una cuerda de guitarra: los nudos quietos, las guatas se mueven
+    v = math.sin(math.pi * (k + .5) / 3) * math.sin(s * .85)
+    return _lv(_mx(_mx(c(2), c(0), suave(v * 1.2)), c(1), suave(-v * 1.2)), .78 + .22 * abs(v))
+
+
+def nv_telon(c, k, s):                  # se abre del medio a las puntas y deja ver otro color
+    n, e = _ds(s, 14)
+    ab = suave((e - 2) / 4) * 3.4
+    d = abs(k - 2.5)
+    return _mx(_lv(_mx(c(n), c(n + 1), suave((ab - d) * 1.3)), .88), c(n + 2), .6 * _ga(ab - d, .5) * (1 if 2 < e < 7 else 0))
+
+
+def nv_tornasol(c, k, s):
+    v = .5 + .25 * math.sin(s * .45 + k * 2.1) + .25 * math.sin(s * .31 - k * 1.3)
+    return _lv(_mx(c(0), c(1), v * 2) if v < .5 else _mx(c(1), c(2), v * 2 - 1), .84 + .16 * _ru(k, s / 3))
+
+
+def nv_pestanas(c, k, s):               # parpadeo lento, como quedarse dormido
+    v = 1 - .75 * _ga((s % 8) - 4 - _FONDO[k] * .2, .8) - .4 * _ga((s % 8) - 6.2, .6)
+    return _lv(_mx(c(1), c(0), v), .55 + .45 * v) if _FONDO[k] < 2 else _lv(c(2), .6 + .3 * v)
+
+
+def nv_ronda(c, k, s):                  # un paso y descanso: cada foco le pasa su color al de al lado
+    n, e = _ds(s, 4)
+    p = [c(0), c(1), c(2), c(0), c(2), c(1)]
+    return _mx(p[int(k - n) % 6], p[int(k - n - 1) % 6], suave((e - 1.6) / 2.2))
+
+
+# ---- de noche ----
+def nv_lluvia(c, k, s):
+    return _gotas(_lv(_mx(c(0), c(1), _ru(k, s / 6)), .74), c(2), k, s, 1.1, .75)
+
+
+def nv_llovizna(c, k, s):
+    return _gotas(_lv(_mx(c(0), c(1), suave(.5 + .5 * math.sin(s * .2 + k))), .66), c(2), k + 20, s, .55, .5)
+
+
+def nv_rayos(c, k, s):
+    col = _gotas(_lv(_mx(c(0), c(1), _ru(k * .7, s / 5)), .74), c(2), k, s, 1.3, .4)
+    d, r, x = _trueno(s, 13, 51)
+    cerca = .3 + .7 * _ga(_aro(k, x), 1.4)
+    return _mx(_mx(col, c(1), .6 * r * cerca), c(2), .95 * d * cerca)
+
+
+def nv_neon_falla(c, k, s):
+    e, cual = s % 15, int(s / 15) * 5 % 6
+    col = _lv((c(0), c(1), c(2), c(0), c(1), c(2))[k], .82 + .05 * _ru(k, s * 6))
+    return _lv(col, .5) if k == cual and 8 < e < 10.5 and _az(math.floor(s * 8), 6) > .5 else col
+
+
+def nv_autos(c, k, s):
+    n, e = _ds(s, 10)
+    x = (k if _az(n, 7) > .5 else 5 - k) - e * 1.7 + 1.3
+    return _mx(_mx(_lv(_mx(c(0), c(1), _on(s, 18, k / 6)), .66), c(2), .85 * _ga(x, .9)), c(1), .7 * _ga(x + 2.2, .9))
+
+
+def nv_estrellas(c, k, s):
+    q, f = divmod(s * .28 + _az(k, 14) * 5, 1)
+    return _mx(_lv(_mx(c(0), c(1), _ru(k * .5 + 9, s / 11)), .64), c(2), .85 * math.sin(math.pi * f) ** 3 * (_az(k, q, 12) > .5))
+
+
+def nv_fugaz(c, k, s):
+    n, e = _ds(s, 9)
+    d = (e - 2) * 7 - (k if _az(n, 5) > .5 else 5 - k)
+    col = _lv(_mx(c(0), c(1), suave(.5 + .5 * math.sin(s * .16 + k * .8))), .66)
+    return _mx(col, c(2), math.exp(-d * .55) * suave((d + .6) / .6)) if d > -.6 else col
+
+
+def nv_ventanas(c, k, s):
+    q, f = divmod(s / 11 + _az(k, 31), 1)
+    v = suave(f / .06) * (1 - suave((f - .9) / .08)) if _az(k, q, 33) > .45 else 0
+    return _mx(_lv(_mx(c(0), c(1), _FONDO[k] / 2), .62), c(2), v)
+
+
+def nv_bichitos(c, k, s):
+    q, f = divmod(s / 3.1 + _az(k, 41) * 3, 1)
+    return _mx(_lv(_mx(c(0), c(1), _ru(k, s / 7)), .62), c(2), (_ga(f - .3, .1) + .7 * _ga(f - .55, .12)) * (_az(k, q, 43) > .5))
+
+
+def nv_una_respira(c, k, s):
+    return _lv(_mx(c(1), c(0), _on(s, 9)), .7 + .3 * _on(s, 9)) if k == 0 else _lv(c(2), .5 * _on(s, 9, .5)) if k == 1 else _NADA
+
+
+def nv_dos_lamparas(c, k, s):
+    return _lv(c(0), .86 + .14 * _ru(1, s / 3)) if k == 0 else _lv(c(1), .86 + .14 * _ru(2, s / 3)) if k == 5 else _lv(c(2), .48) if _FONDO[k] == 2 else _NADA
+
+
+def nv_pasillo(c, k, s):                # de a un lado se prende y se apaga, como sensores en un pasillo
+    n, e = _ds(s, 12)
+    f = _FONDO[k] if n % 2 < 1 else 2 - _FONDO[k]
+    return _mx(_lv(c(2), .42), _mx(c(0), c(1), f / 2), _ent(e, f * 2.6, 5.6 + f * 2.6, 1))
+
+
+def nv_una_cambia(c, k, s):
+    return _fila(c, s / 12) if k == 2 else _lv(_fila(c, s / 12 + 1), .42) if k == 3 else _NADA
+
+
+# ---- que sirven para algo ----
+def _bloques(trabajo, pausa):           # minutos de concentración y minutos de descanso
+    def mov(c, k, s):
+        e = s % ((trabajo + pausa) * 60)
+        d = suave((e - trabajo * 60) / 8) * (1 - suave((e - (trabajo + pausa) * 60 + 8) / 8)) if e > trabajo * 60 else 0
+        return _mx(_lv(c(0), (1, .95, .88)[_FONDO[k]]), _lv(_mx(c(1), c(2), _on(s, 9, k / 6)), .88), d)
+    return mov
+
+
+def _cuenta(minutos):                   # se apaga un foco cada sexto del tiempo; al final avisa
+    def mov(c, k, s):
+        t = minutos * 60
+        if s >= t:
+            return _mx(_lv(c(2), .5), c(1), _on(s, 2.4, _FONDO[k] * .15)) if s < t + 60 else _lv(c(2), .7)
+        q = (t - s) / (t / 6) - (5 - k)
+        return _lv(_mx(c(1), c(0), q), .88 + .12 * _on(s, 4) if q < 1 else 1) if q > 0 else _lv(c(2), .45)
+    return mov
+
+
+def _pasos(segundos):                   # cada foco es un turno; el que toca, late
+    def mov(c, k, s):
+        n, e = _ds(s, segundos)
+        n = int(n) % 6
+        return _lv(_mx(c(1), c(0), .6 + .4 * _on(s, 1.2)), 1) if k == n else _lv(c(2), .85) if k < n else _lv(c(0), .5)
+    return mov
+
+
+def _series(dale, para):                # segundos de ejercicio y de descanso, con aviso al final de cada uno
+    def mov(c, k, s):
+        e = s % (dale + para)
+        hecho, dura = (e, dale) if e < dale else (e - dale, para)
+        col = _mx(c(0), c(1), .5 + .5 * math.sin(s * 2.6 - _FONDO[k] * 1.1)) if e < dale else _lv(c(2), 1 if k < 6 * (1 - hecho / para) else .5)
+        return _mx(col, c(3) if e < dale else c(0), .8 * math.exp(-(e % 1) * 4)) if hecho > dura - 3 else col
+    return mov
+
+
+def _aire(entra, queda, sale, espera=0):
+    def mov(c, k, s):
+        e, f = s % (entra + queda + sale + espera), _FONDO[k]
+        v = suave(e / entra * 1.6 - (2 - f) * .3) if e < entra else 1 if e < entra + queda else 1 - suave((e - entra - queda) / sale * 1.5 - f * .25)
+        return _lv(_mx(_mx(c(0), c(1), v), c(2), v * v * .6), .6 + .4 * v)
+    return mov
+
+
+def _despierta(minutos):                # de brasa a día, de a poco
+    def mov(c, k, s):
+        e = min(1.0, s / (minutos * 60))
+        v = max(0.0, min(1.0, e * 1.3 - (2 - _FONDO[k]) * .12))
+        return _lv(_mx(c(0), c(1), v * 2) if v < .5 else _mx(c(1), c(2), v * 2 - 1), .42 + .58 * suave(v))
+    return mov
+
+
+def _duerme(minutos, queda=0.0):        # baja sola y termina apagada, o con un solo foco apenas prendido
+    def mov(c, k, s):
+        e = min(1.0, s / (minutos * 60))
+        f = (1 - e) ** .55 * .95 * (.9 + .1 * _on(s, 9, k * .1))
+        f = max(f * (1 - suave((e - .9) / .1)), queda if k == 0 else 0)
+        return _lv(_mx(c(0), c(1), e * 2) if e < .5 else _mx(c(1), c(2), e * 2 - 1), f)
+    return mov
+
+
+def nv_trabajo(c, k, s):                # blanca firme donde trabajas; solo el fondo se mueve
+    return _lv(c(0), (1, .94)[_FONDO[k]]) if _FONDO[k] < 2 else _mx(c(1), c(2), suave(_on(s, 26, .25 * _lado(k))))
+
+
+def nv_lectura(c, k, s):                # una esquina clara para leer, el resto a media luz y moviéndose apenas
+    return c(0) if k < 2 else _lv(_mx(c(1), c(2), _on(s, 17, k * .16)), .66 + .28 * _on(s, 13, k * .2))
+
+
+def nv_sol_ventana(c, k, s):            # claridad que entra por un lado y va cambiando, como nubes que pasan
+    nube = suave(_ru(2, s / 12) * 1.7 - .35)
+    return _lv(_mx(_mx(c(0), c(1), k / 5), c(2), .55 * nube * (.4 + .6 * k / 5)), 1 - .18 * nube)
+
+
+def nv_animo(c, k, s):                  # una ola corta que sube del fondo, descansa y vuelve: empuja sin marear
+    n, e = _ds(s, 4.5)
+    return _mx(_lv(_mx(c(0), c(1), _FONDO[k] / 2), .8), c(2), _ga(e - .6 - (2 - _FONDO[k]) * .45, .42))
+
+
+LISTA_500 = """
+# Mañanas | Para partir el día con luz y sin apuro
+Café recién hecho|=|crema caramelo terracota*.85
+Pan tostado|cerca|crema hueso durazno
+Jugo de naranja|=|blanco mandarina*.95 naranjo
+Primera luz|desp10|cobalto rosa blanco
+Despertar en 5 minutos|desp5|brasa miel marfil
+Despertar en 20 minutos|desp20|vino durazno blanco
+Despertar celeste|desp15|uva lila hielo
+Despertar rosado|desp12|berenjena rosa crema
+Sol por un costado|ventana_sol|blanco vainilla celeste
+Cielo despejado|ventana_sol|marfil cielo celeste
+Mañana nublada|niebla|crema hielo lavanda
+Ventana abierta|marea|blanco cielo menta
+Ducha tibia|cinta|agua crema durazno
+Elegir la ropa|=|marfil blanco crema
+Lunes con ganas|animo|crema vainilla coral
+Lunes despacito|ascenso|durazno vainilla cielo
+Mañana de feriado|cortina|rosado*.9 durazno crema
+Flores en la mesa|=|crema rosa verde crema rosa amarillo
+Yogur con frutos rojos|opuestas|crema rosado frambuesa
+Té con limón|=|hueso limón*.95 miel
+Mermelada de frutilla|nube|crema rosa cereza*.9
+Mañana en el campo|palmeras|lima*.9 verde hueso amarillo
+Escarcha|destellos|hielo cielo marfil
+Antes de salir|=|blanco cielo durazno
+
+# Estudiar y trabajar | Blanca donde escribes y color para no aburrirse
+Escritorio claro|trabajo|marfil celeste lavanda
+Escritorio y bosque|trabajo|blanco verde turquesa
+Escritorio y atardecer|trabajo|crema coral orquídea
+Escritorio y mar|trabajo|marfil turquesa azul
+Biblioteca|=|hueso caramelo esmeralda*.85
+Biblioteca moderna|=|blanco acero*.9 petróleo*.9
+Concentración fría|=|marfil hielo celeste
+Concentración tibia|=|crema vainilla durazno
+Prueba mañana|=|marfil marfil amarillo
+Leer en el sillón|lectura|hueso terracota*.9 vino
+Leer con verde|lectura|crema esmeralda petróleo
+Leer en la noche|lectura|vainilla violeta índigo
+Leer un misterio|lectura|hueso cereza*.8 berenjena
+Estudiar 50 y descansar 10|foco50|blanco turquesa celeste
+Estudiar 45 y descansar 15|foco45|crema lila rosa
+Estudiar 30 y descansar 5|foco30|marfil verde lima
+Estudiar 15 y descansar 3|foco15|blanco coral durazno
+Hora y media de corrido|foco90|crema menta cielo
+Ideas nuevas|relevo|crema amarillo celeste
+Pizarra|=|blanco verde*.8 esmeralda*.75
+Reunión importante|=|crema crema índigo*.85
+Clase por cámara|=|blanco crema lila*.9
+Dibujar|=|marfil marfil marfil cielo vainilla marfil
+Escribir a mano|sol_bruma|hueso durazno palo-rosa
+Programar|=|hielo azul*.85 violeta*.85
+Último esfuerzo|animo|blanco celeste turquesa
+Tarea terminada|telon|lima turquesa amarillo
+Café y computador|=|vainilla canela*.85 petróleo*.85
+
+# Relojes y rutinas | La luz te cuenta el tiempo, sin mirar el teléfono
+Cuenta de 6 minutos|cuenta6|turquesa naranjo violeta*.8
+Cuenta de 10 minutos|cuenta10|celeste coral uva
+Cuenta de 12 minutos|cuenta12|limón fucsia índigo
+Cuenta de 15 minutos|cuenta15|verde amarillo petróleo
+Cuenta de 20 minutos|cuenta20|lila rosa marino
+Cuenta de 45 minutos|cuenta45|crema mandarina cobalto*.8
+Cuenta de 1 hora|cuenta60|agua durazno uva
+Pasta al dente, 9 minutos|cuenta9|hueso rojo ladrillo*.8
+Té listo en 4 minutos|cuenta4|menta miel musgo*.8
+Huevo duro, 11 minutos|cuenta11|cielo amarillo acero*.8
+Mascarilla de 15|cuenta15|rosado menta orquídea*.8
+Lavarse los dientes|pasos20|cielo turquesa marfil
+Pasos de 10 segundos|pasos10|amarillo naranjo verde
+Pasos de 30 segundos|pasos30|rosa violeta menta
+Pasos de 1 minuto|pasos60|celeste azul crema
+Pasos de 5 minutos|pasos300|lila violeta durazno
+Turnos para jugar|pasos45|fucsia naranjo calipso
+Respirar parejo|aire4040|azul turquesa hielo
+Respirar en caja|aire4444|violeta lila crema
+Respirar 5 y 5|aire5050|petróleo menta vainilla
+Respirar profundo|aire4260|uva rosa durazno
+Bajar los nervios|aire4180|marino lavanda rosado
+Pausa para la vista|=|menta*.85 verde*.8 esmeralda*.8
+Siesta de 20 minutos|cuenta20|durazno*.7 crema*.8 vino*.7
+
+# Moverse | Para entrenar, bailar u ordenar con energía
+Ejercicio 30 y 10|series30-10|rojo naranjo turquesa blanco
+Ejercicio 20 y 10|series20-10|fucsia violeta lima blanco
+Ejercicio 45 y 15|series45-15|mandarina amarillo azul blanco
+Ejercicio 50 y 10|series50-10|coral magenta menta blanco
+Ejercicio 60 y 30|series60-30|azul calipso naranjo crema
+Estirarse|abanico|celeste lila crema
+Yoga de la mañana|solape|vainilla rosado cielo
+Yoga de la tarde|marea|terracota lila durazno
+Abdominales|animo|rojo mandarina amarillo
+Bicicleta|orbita|lima calipso azul
+Trotar sin salir|cinta|turquesa naranjo amarillo
+Doblar ropa bailando|remolino|rosa amarillo turquesa
+Barrer con ganas|cometa|celeste lima amarillo
+Cambio de sábanas|telon|crema cielo rosado
+Pesas|=|rojo ladrillo naranjo
+Calentar los músculos|ascenso|ladrillo naranjo amarillo
+Vuelta a la calma|solape|celeste menta lavanda
+Vaso de agua|burbujas|celeste azul hielo
+
+# Casa y cocina | Comer, recibir y estar
+Cocinar rico|=|blanco vainilla mandarina*.9
+Sopa en invierno|candil|caramelo miel terracota
+Desayuno en la cama|=|crema durazno rosado
+Almuerzo de domingo|=|hueso amarillo verde*.9
+Once con palta|=|crema lima*.9 caramelo
+Torta recién salida|opuestas|vainilla caramelo chicle
+Ensalada fresca|persiana|lima verde crema
+Pizza en la pieza|=|rojo amarillo verde rojo amarillo naranjo
+Sushi en casa|=|crema coral índigo*.85
+Helado de tres sabores|relevo|rosado crema menta
+Chocolate caliente|chimenea|caramelo miel terracota
+Vela con olor a vainilla|sol_bruma|vainilla caramelo rosa
+Plantas contentas|=|lima verde crema crema esmeralda lima
+Cuadros en la pared|=|marfil coral marfil marfil celeste marfil
+Visitas en la casa|=|hueso durazno orquídea*.9
+Desempacar|dos_ritmos|crema cielo blanco
+Regar las plantas|burbujas|esmeralda verde agua
+Olor a lluvia y tierra|hojas|terracota musgo lima agua
+Fruta en la feria|relevo|naranjo lima cereza amarillo
+Limonada con menta|tornasol|limón lima marfil
+
+# Pausas | Cinco minutos para no hacer nada
+Mirar el techo|nube|cielo lila hielo
+Nubes que pasan|niebla|celeste hielo rosado
+Respirar hondo|fondo_respira|hueso turquesa menta
+Pausa verde|marea|verde menta vainilla
+Pausa azul|cerca_respira|celeste azul turquesa
+Pausa rosada|fondo_respira|crema rosa lila
+Gotas en una taza|gota|canela miel crema
+Piedra en el lago|gota|petróleo turquesa hielo
+Cuerda de guitarra|cuerda|miel coral ladrillo
+Móvil de cuna|ronda|rosado cielo vainilla
+Dientes de león|nieve|musgo verde marfil
+Pompas de jabón|burbujas|lila celeste rosado
+Plumas|nieve|lavanda rosado marfil
+Gato al sol|sol_bruma|amarillo naranjo terracota
+Papel de seda|tornasol|lila durazno agua
+Caramelos|persiana|chicle turquesa limón
+Columpio|hamaca|lila limón crema
+Barrilete|hilo|celeste cielo rojo
+Pecera|medusas|petróleo calipso naranjo amarillo
+Arcoíris lavado|remolino|rosa limón cielo
+Música suave|cuerda|lila cielo rosa
+Trébol|opuestas|esmeralda verde limón
+Mar a lo lejos|diagonal|celeste turquesa arena
+Sin teléfono|semillas|palo-rosa durazno lila
+Nada que hacer|dos_ritmos|durazno lavanda menta
+Vacaciones por cinco minutos|palmeras|turquesa verde limón naranjo
+
+# Tardes en la pieza | Cuando ya pasó lo importante del día
+Tarde de series|=|durazno violeta*.85 azul*.85
+Tarde de juegos de mesa|=|amarillo rojo*.9 azul*.9
+Tarde de manualidades|=|marfil rosa turquesa
+Tarde de cumbia|animo|naranjo fucsia limón
+Tarde de vinilos|cuerda|terracota vino miel
+Tarde de otoño|hojas|ladrillo caramelo miel rojo
+Tarde de primavera|hojas|verde menta rosado limón
+Tarde de invierno|nieve|acero lavanda crema
+Tarde de verano|diagonal|mandarina calipso limón
+Tarde en patines|cinta|chicle celeste limón
+Tarde lila|solape|lila rosa celeste
+Tarde dorada|niebla|miel durazno rosa
+Cinco de la tarde|=|vainilla miel coral
+Seis de la tarde|=|miel salmón orquídea*.9
+Siete de la tarde|=|salmón orquídea*.9 índigo*.85
+Ocho de la tarde|=|lila*.9 violeta*.85 marino*.85
+Conversar largo|candil|durazno coral miel
+Amigos de visita|opuestas|rosa durazno amarillo
+Peinarse y maquillarse|=|crema marfil rosado
+Probarse ropa|=|blanco blanco blanco lila*.9 blanco blanco
+Uñas recién pintadas|tornasol|fucsia coral rosado
+Mascarilla y descanso|abanico|menta agua rosado
+Escuchar un podcast|dos_ritmos|caramelo petróleo crema
+Ordenar fotos|telon|durazno lavanda vainilla
+Fuerte de frazadas|guirnalda|miel rosa lila durazno
+Lluvia con sol|lluvia|celeste amarillo marfil
+Globos|burbujas|coral limón turquesa
+Fin de semana|remolino|naranjo fucsia celeste
+
+# Primera cita | Nervios ricos y colores que se acercan
+Primera cita|encuentro|rosa durazno uva
+Mariposas en la guata|bichitos|orquídea rosa vainilla
+Te vi llegar|ascenso|uva frambuesa durazno
+Mirarse de lejos|dialogo|celeste rosa índigo
+Primer beso|encuentro|coral lila vino
+Tomarse la mano|abrazo|durazno*.9 celeste palo-rosa
+Mensaje a las doce|dialogo|lila fucsia marino
+Doble tic azul|dialogo|celeste azul uva
+Risa nerviosa|destellos|rosa salmón limón
+Helado para dos|opuestas|menta rosado crema
+Caminar a tu lado|orbita|naranjo lila petróleo
+Cine y cabritas|=|miel*.9 rojo*.85 azul*.8
+Algodón en la feria|nube|chicle celeste*.9 crema
+Rueda de la fortuna|ronda|magenta azul miel
+Sonrojarse|fondo_respira|durazno salmón frambuesa
+Tu perfume|niebla|lila orquídea vainilla
+Vestido rojo|copa|vino rojo rosa
+Camisa celeste|luna|durazno celeste crema
+La segunda cita|vals|índigo*.85 coral miel
+Quédate un rato|cerca_respira|miel salmón vino
+
+# Abrazados | Muy lento, para quedarse quietos
+Cucharita|abrazo|miel rosa coral
+Bajo la misma frazada|solape|terracota rosa lila
+Tu hombro|terciopelo|canela*.85 durazno crema
+Respirar en tu cuello|respirar|coral lavanda crema
+Corazones al mismo ritmo|latido|uva*.85 rosa durazno
+Cosquillas|destellos|durazno rosado marfil
+Abrazo después de un mal día|abrazo|azul*.85 ámbar rosa
+Abrazo largo|fondo_respira|rosa*.9 vino coral
+Dormir de la mano|pestanas|rosa violeta uva
+Mejilla con mejilla|espejo|rosado durazno coral
+Calorcito|chimenea|coral miel rosa
+Pies helados|luna|celeste miel rosado
+Nido|solape|caramelo crema palo-rosa
+Piel de durazno|=|durazno salmón palo-rosa
+Siesta de a dos|cortina|lila*.85 rosado*.85 miel
+Susurrar tu nombre|susurro|vino*.8 orquídea*.75 durazno
+Almohada compartida|dos_ritmos|lila rosa crema
+Ojos cerrados|pestanas|durazno frambuesa vino
+Ovillo|remolino|palo-rosa lila durazno
+Sin soltarse|vals|petróleo*.8 rosa crema
+
+# Cena para dos | Mesa puesta, pieza bajita
+Mesa junto a la ventana|velas|miel violeta*.6
+Velas largas|velas|vainilla vino*.65
+Cena italiana|=|miel rojo*.85 verde*.8
+Cena japonesa|=|crema rojo*.85 berenjena*.8
+Cena en la terraza|guirnalda|ámbar celeste rosa lila
+Cena sorpresa|semillas|vino ámbar rosa
+Copa de rosé|copa|frambuesa*.8 rosado crema
+Pisco sour|=|limón*.85 crema*.9 esmeralda*.8
+Postre para compartir|opuestas|canela rosado crema
+Fondue|chimenea|amarillo ámbar rosa
+Chocolate y frutillas|latido|ladrillo*.7 cereza crema
+Brindis chiquitito|burbujas|fucsia miel marfil
+Luz de restorán|=|ámbar*.85 ladrillo*.8 vino*.75
+Rincón reservado|=|miel nada vino*.7 vino*.7 nada miel
+Mantel blanco|=|crema crema*.85 durazno*.8 durazno*.8 rosa*.85 crema
+Receta de los dos|relevo|miel coral rosa
+Segunda botella|copa|uva*.8 magenta durazno
+Sobremesa|candil|ámbar durazno frambuesa
+Música de fondo y tú|cuerda|cereza*.9 miel uva
+Café después de cenar|brasas|terracota*.8 caramelo crema
+
+# Viajes de a dos | Lugares para ir sin salir de la cama
+Venecia de noche|bote|esmeralda azul miel
+Noche en Roma|=|miel terracota oliva*.8
+Lisboa al atardecer|cielo_fuego|salmón miel celeste crema
+Cartagena|=|amarillo coral azul
+Valparaíso|=|amarillo celeste rojo verde fucsia naranjo
+San Pedro de noche|estrellas|ladrillo uva marfil
+Carretera Austral|aurora|esmeralda celeste petróleo
+Isla para dos|marea|turquesa azul arena
+Cabaña en el sur|chimenea|rojo ámbar esmeralda
+Termas con nieve|nieve|petróleo turquesa marfil
+Globo en Capadocia|ascenso|lila durazno naranjo
+Góndola|balanza|calipso violeta miel
+París con lluvia|llovizna|marino violeta miel
+Nueva York juntos|azotea|fucsia*.8 marino*.9 miel celeste rojo
+Templo de Kioto|=|rojo naranjo rosado
+Santorini|=|marfil celeste azul
+Marrakech|=|naranjo fucsia turquesa*.9
+Río de noche|diagonal|verde azul limón
+Tren a ninguna parte|tren|uva vino miel rosa
+Motel en la carretera|neon_falla|fucsia turquesa naranjo
+Luna de miel|luna_pasa|azul violeta miel
+
+# Aniversario | Para los días que se celebran
+Aniversario|semillas|frambuesa miel rosado
+Un año juntos|relevo|rosa dorado lila
+Cinco años juntos|telon|coral lila miel
+Nuestra canción|cuerda|violeta rosa durazno
+Carta de amor|cinta|crema rosa coral
+Ramo de rosas|=|rosa rojo verde*.75 vino*.85 frambuesa rosado
+Ramo de girasoles|=|amarillo miel verde*.8 verde*.8 naranjo amarillo
+Ramo de peonías|=|rosado chicle esmeralda*.75 rosa crema palo-rosa
+Caja de bombones|persiana|ladrillo rosa miel
+Anillo|hilo|violeta rosa marfil
+Sorpresa en la puerta|abanico|violeta rosa dorado
+Velas de cumpleaños|bichitos|rosa violeta miel
+San Valentín|latido|magenta*.8 rojo rosado
+Pétalos en la cama|petalos|frambuesa*.8 rosado rojo durazno
+Fuegos en tus ojos|fugaz|vino violeta dorado
+Champaña|burbujas|miel vainilla marfil
+Dorado y vino|=|dorado vino*.85 rubí*.85
+Fotos viejas|sol_bruma|caramelo palo-rosa vino
+Volver a conquistarte|encuentro|fucsia miel marino
+Te elijo de nuevo|orbita|rosa dorado vino
+
+# Domingo juntos | Sin planes y sin alarma
+Domingo lento|marea|durazno rosado crema
+Domingo con lluvia|llovizna|lavanda acero rosado
+Domingo de películas|=|lila*.85 índigo*.85 vino*.85
+Domingo de panqueques|=|crema miel frambuesa*.9
+Domingo de sol|cortina|limón*.85 durazno*.85 marfil
+Domingo en pijama|nube|menta lila durazno
+Diario y café|=|crema canela*.85 hueso*.9
+Cama deshecha|terciopelo|lila*.8 rosado marfil
+Rayo en tu pelo|sol_bruma|miel rosa violeta
+Regalonear|abrazo|lila menta rosado
+Jugar cartas en la cama|opuestas|verde crema rojo
+Plan de no salir|dos_ritmos|coral lila vainilla
+Maratón de series|=|uva*.9 azul*.85 calipso*.85
+Cocinar juntos|balanza|miel lima coral
+Bailar en calcetines|hamaca|violeta miel rosa
+Perro a los pies|chimenea|miel crema verde
+Guitarra en la cama|dialogo|miel menta terracota
+Planear un viaje|diagonal|celeste durazno lima
+Tarde entera contigo|tornasol|rosa miel lavanda
+Que no llegue el lunes|pestanas|miel lila violeta
+
+# Bailar lento | Un ritmo suave, para bailar pegados
+Baile lento|vals|vino*.85 rosa miel
+Bolero|copa|ladrillo*.8 ámbar rosa
+Bachata suave|balanza|fucsia naranjo violeta
+Jazz a media luz|lofi|miel vino petróleo
+Bossa nova|hamaca|verde durazno limón
+Tango|persiana|rojo berenjena naranjo
+Balada de los ochenta|remolino|violeta rosa celeste
+Salón vacío|orbita|crema dorado uva
+Vuelta y abrazo|ronda|rosa crema violeta
+Pies descalzos|marea|caramelo rosa lila
+Disco chiquitita|destellos|violeta fucsia marfil
+Última canción|semillas|uva rosa celeste
+Frente con frente|encuentro|celeste rosado violeta
+Vestido que gira|cometa|uva rosa crema
+Saxofón|hilo|vino azul ámbar
+Piano a oscuras|gota|uva azul crema
+Nuestro compás|latido|azul*.75 celeste rosa
+Uno, dos, tres|ronda|durazno violeta miel
+Girar hasta marearse|aurora|rosa violeta durazno
+Última vuelta|telon|violeta miel rosa
+
+# Pasión | Rojos, vinos y poca luz
+Rojo profundo|brasas|vino*.8 rojo coral
+Seda roja|terciopelo|vino*.85 rojo rosa
+Labial|=|rojo frambuesa*.9 vino*.8
+Encaje negro|=|violeta*.7 berenjena*.7 frambuesa
+Terciopelo azul|terciopelo|marino*.85 azul orquídea
+Fuego lento|chimenea|rojo naranjo vino
+Espejo en el techo|espejo|frambuesa violeta durazno
+Rojo y violeta|balanza|rojo violeta rosa
+Ámbar y sombra|=|ámbar ladrillo*.65 berenjena*.6
+Cereza negra|copa|berenjena*.85 cereza rosa
+Pulso bajito|latido|vino*.75 rojo coral
+Solo los dos|dos_lamparas|coral frambuesa uva
+Una lámpara roja|una_respira|rojo vino ladrillo
+Cortina roja|abanico|vino rojo salmón
+Habitación 212|neon_falla|rojo frambuesa violeta
+Espalda|susurro|ladrillo*.75 uva*.7 salmón
+Canela y piel|=|canela*.9 salmón*.9 vino*.8
+Calor de verano|solape|rojo naranjo fucsia
+Media luz|=|durazno*.75 frambuesa*.7 uva*.7
+Después de medianoche|diagonal|vino violeta rosa
+Humo y miel|niebla|uva cereza miel
+Secreto|fondo_respira|vino*.8 uva frambuesa
+Corazón acelerado|animo|vino frambuesa coral
+Magnetismo|cruce|rojo azul uva
+Polos opuestos|cruce|naranjo celeste violeta
+
+# Cielo de noche | Estrellas, lunas y planetas
+Luna llena|luna_pasa|marino índigo marfil
+Luna rosada|luna_pasa|uva violeta rosado
+Luna roja|luna_pasa|berenjena vino mandarina
+Luna creciente|=|luna índigo*.7 marino*.7
+Vía láctea|estrellas|violeta azul marfil
+Estrellas del norte|estrellas|petróleo marino cielo
+Estrellas del desierto|estrellas|marino vino vainilla
+Estrella fugaz|fugaz|marino violeta marfil
+Pide un deseo|fugaz|petróleo azul dorado
+Cometa azul|cometa|marino celeste hielo
+Saturno|orbita|miel durazno uva
+Neptuno|marea|azul calipso violeta
+Nebulosa|niebla|violeta magenta azul
+Aurora verde|aurora|verde turquesa violeta
+Aurora rosada|aurora|rosa violeta azul
+Eclipse de luna|telon|medianoche rojo lila
+Constelación|semillas|marino celeste marfil
+Planetario|relevo|índigo magenta calipso
+Gravedad cero|solape|azul magenta turquesa
+Satélite|hilo|marino uva menta
+Cielo de campo|=|azul*.85 violeta*.85 orquídea*.8
+Noche sin luna|=|marino*.75 medianoche*.75 uva*.75
+Polvo de estrellas|destellos|índigo violeta rosado
+
+# Ciudad de noche | Ventanas, autos y letreros
+Edificio del frente|ventanas|marino uva miel
+Ventanas celestes|ventanas|uva vino cielo
+Oficinas vacías|ventanas|petróleo marino marfil
+Avenida|autos|marino rojo crema
+Autopista|autos|uva naranjo hielo
+Taxi amarillo|autos|violeta amarillo miel
+Azotea con música|azotea|violeta*.8 azul*.9 naranjo menta chicle
+Metro de noche|tren|petróleo marino hielo amarillo
+Último bus|tren|uva azul verde crema
+Kiosco abierto|=|verde marino*.7 uva*.7 uva*.7 marino*.7 amarillo
+Farmacia de turno|=|verde verde*.75 marino*.75 marino*.75 celeste*.75 hielo
+Barrio chino|=|rojo amarillo verde*.85
+Semáforo a las tres|relevo|rojo ámbar verde
+Reflejo en la vitrina|tornasol|azul magenta miel
+Puente iluminado|cinta|marino azul dorado
+Puerto de noche|bote|marino petróleo rojo
+Ascensor de vidrio|ascenso|marino violeta celeste
+Plaza con faroles|=|miel verde*.7 petróleo*.7
+Estación vacía|pasillo|hielo celeste marino
+Patio de luces|guirnalda|violeta*.8 turquesa miel rosa
+Skyline|=|celeste*.85 violeta*.85 naranjo*.9
+
+# Mar y bosque de noche | Naturaleza a oscuras, con vida
+Luciérnagas en el sur|bichitos|esmeralda petróleo limón
+Luciérnagas violetas|bichitos|uva marino rosado
+Luciérnagas de verano|bichitos|musgo petróleo miel
+Bote con farol|bote|azul petróleo ámbar
+Pesca nocturna|bote|uva marino menta
+Faro lejano|faro|violeta marino crema
+Faro verde|faro|petróleo marino menta
+Mar negro|marea|medianoche petróleo celeste
+Marea con luna|diagonal|marino calipso luna
+Medusa azul|medusas|marino violeta calipso celeste
+Arrecife dormido|medusas|petróleo azul coral lima
+Bosque de pinos|=|esmeralda*.85 petróleo*.8 marino*.8
+Bosque encantado|niebla|esmeralda violeta menta
+Cueva de hielo|destellos|azul petróleo hielo
+Cascada de noche|burbujas|petróleo azul hielo
+Nieve a medianoche|nieve|marino índigo hielo
+Nieve en el farol|nieve|violeta marino vainilla
+Fogata apagándose|brasas|ladrillo*.75 naranjo miel
+Carpa en la montaña|=|naranjo esmeralda*.7 marino*.75
+Grillos|opuestas|musgo petróleo limón
+Viento en los árboles|palmeras|petróleo*.9 esmeralda luna celeste
+Laguna escondida|gota|marino esmeralda agua
+
+# Lluvia de noche | La ventana mojada y tú adentro
+Lluvia azul|lluvia|calipso marino hielo
+Lluvia violeta|lluvia|uva índigo rosado
+Lluvia en la selva|lluvia|esmeralda petróleo lima
+Lluvia sobre el zinc|lluvia|acero marino marfil
+Llovizna|llovizna|índigo petróleo agua
+Garúa en el puerto|llovizna|petróleo acero miel
+Llovizna lila|llovizna|violeta azul lila
+Tormenta morada|rayos|magenta morado marfil
+Tormenta en el mar|rayos|petróleo marino hielo
+Tormenta de verano|rayos|vino violeta vainilla
+Tormenta verde|rayos|musgo esmeralda limón
+Truenos lejanos|rayos|medianoche índigo lila
+Calle mojada|charcos|rojo azul violeta turquesa
+Paraguas rojo|=|rojo acero*.75 marino*.75 marino*.75 acero*.75 índigo*.8
+Taxi con lluvia|autos|acero rojo miel
+Té mientras llueve|lectura|miel acero petróleo
+Última gota|gota|índigo uva luna
+Truenos y frazada|chimenea|azul celeste ámbar
+Vidrio empañado|niebla|acero violeta hielo
+Goteras|destellos|petróleo marino agua
+
+# Lámparas | Una o dos luces, y el resto a oscuras
+Lámpara de velador|=|miel nada nada nada nada nada
+Los dos veladores|=|ámbar nada nada nada nada ámbar
+Velador y luna|=|miel nada nada luna*.8 nada nada
+Velador rosado|=|rosa nada nada nada nada nada
+Velador verde|=|nada nada nada nada nada esmeralda
+Rincón violeta|=|nada nada violeta nada nada nada
+Rincón turquesa|=|nada nada nada turquesa nada nada
+Rincón naranjo|=|nada nada nada nada naranjo nada
+Dos esquinas|=|naranjo nada nada azul nada nada
+Azul y rojo, nada más|=|nada azul nada nada rojo nada
+Fondo encendido|=|nada nada coral coral nada nada
+Fondo azul|=|nada nada azul azul nada nada
+Solo un costado|=|miel durazno coral nada nada nada
+El otro costado|=|nada nada nada índigo azul celeste
+Tres brasas|=|brasa nada ladrillo nada ámbar nada
+Luz que respira|una_respira|miel rosa uva
+Azul que respira|una_respira|celeste azul violeta
+Lámparas que conversan|dos_lamparas|miel lila azul
+Verde y miel|dos_lamparas|esmeralda miel petróleo
+Una luz que cambia|una_cambia|coral violeta turquesa
+Fría y tibia|una_cambia|miel celeste lila
+Pasillo de hotel|pasillo|miel durazno vino
+Luz de refrigerador|=|nada nada hielo cielo*.5 nada nada
+
+# Desvelo | Para cuando no llega el sueño
+Dos de la mañana|=|índigo*.85 violeta*.8 uva*.8
+Cuatro de la mañana|=|uva*.8 marino*.8 petróleo*.8
+Cinco de la mañana|=|marino*.8 lila*.8 durazno*.8
+Vueltas en la cama|ronda|índigo petróleo rosa
+Pensar de más|tornasol|índigo petróleo orquídea
+Escribirlo todo|=|hueso nada índigo*.7 índigo*.7 nada violeta*.7
+Scroll infinito|diagonal|azul fucsia celeste
+Serie de madrugada|=|azul*.8 calipso*.8 uva*.8
+Insomnio azul|cerca_respira|azul violeta marino
+Insomnio verde|fondo_respira|petróleo esmeralda jade
+Contar ovejas|cinta|índigo violeta crema
+Vaso de agua a oscuras|=|agua petróleo*.65 marino*.65
+Antojo de medianoche|=|miel*.85 magenta*.8 índigo*.8
+Conversación de madrugada|dialogo|violeta calipso índigo
+Audífonos puestos|cuerda|calipso violeta marino
+Lofi azul|lofi|celeste azul violeta
+Lofi verde|lofi|lima esmeralda índigo
+Lofi rosado|lofi|rosa violeta azul
+Playlist triste|llovizna|acero violeta celeste
+Extrañar|encuentro|azul violeta marino
+Mañana será otro día|ascenso|marino violeta salmón
+
+# Para quedarse dormido | Van bajando solas, sin que tengas que apagar
+Dormir en 10 minutos|duerme10|vainilla coral uva
+Dormir en 15 minutos|duerme15|rosa vino uva
+Dormir en 25 minutos|duerme25|naranjo rosa violeta
+Dormir en 30 minutos|duerme30|durazno lila índigo
+Dormir en 45 minutos|duerme45|miel salmón vino
+Dormir en 1 hora|duerme60|hueso caramelo brasa
+Dormir en violeta|duerme20|lila violeta uva
+Dormir en verde|duerme20|menta esmeralda petróleo
+Dormir junto al fuego|duerme35|ámbar rojo brasa
+Dormir con luz chica|duermeluz20|crema palo-rosa brasa
+Dormir con luz rosada|duermeluz30|rosado rosa vino
+Respirar y dormir|aire4070|brasa coral durazno
+Suspiro|aire3060|uva violeta rosa
+Barco que se aleja|aire5070|petróleo azul lavanda
+Ronroneo|pestanas|caramelo ladrillo brasa
+
+# Neón de noche | Oscuras, pero con mucho color
+Neón rosado y azul|remolino|fucsia azul violeta
+Neón y verde agua|persiana|magenta turquesa violeta
+Letrero de motel|neon_falla|magenta celeste rojo
+Letrero de ramen|neon_falla|rojo amarillo turquesa
+Letrero de billar|neon_falla|verde magenta azul
+Casete|vapor|naranjo turquesa violeta
+Sintetizador|vapor|magenta azul índigo
+Ochentera|vapor|rosa violeta azul
+Autocine|=|rojo*.85 uva*.8 celeste
+Lava de neón|solape|fucsia naranjo violeta
+Medusa de neón|aurora|magenta calipso azul
+Línea láser|hilo|violeta azul fucsia
+Cian y rojo|cruce|calipso rojo índigo
+Uva eléctrica|cometa|índigo magenta celeste
+Galáctica|tornasol|violeta azul magenta
+Túnel|abanico|índigo magenta calipso
+Esquina de neón|=|fucsia violeta*.7 azul*.8 azul*.8 violeta*.7 calipso
+Verde radiactivo|=|lima verde*.8 uva*.85
+Karaoke a las cuatro|opuestas|índigo violeta chicle
+Pista vacía|cometa|violeta verde calipso
+Ácido suave|neon_noche|lima turquesa violeta fucsia
+"""
+
+_DICE = {   # movimiento: (función, qué se ve)
+    "cerca": (nv_fondo_respira, "Claro cerca tuyo; el fondo va de {b} a {c}"), "cerca_respira": (nv_cerca_respira, "Cerca va de {a} a {b}; al fondo, {c} quieto"),
+    "fondo_respira": (nv_fondo_respira, "{A} cerca, y el fondo respira entre {b} y {c}"), "marea": (nv_marea, "Olas de {a} y {b}, con {c} en la cresta"),
+    "diagonal": (nv_diagonal, "Franjas de {a}, {b} y {c} cruzan la pieza en diagonal"), "cruce": (nv_cruce, "{A} y {b} se cruzan de lado a lado sobre {c}"),
+    "relevo": (nv_relevo, "De a un foco, cambia de {a} a {b} y a {c}"), "opuestas": (nv_opuestas, "{C} se prende de a pares sobre {a} y {b}"),
+    "remolino": (nv_remolino, "{A}, {b} y {c} dan vueltas por la pieza"), "gota": (nv_gota, "Cae una gota {c} y la onda llega a los vecinos"),
+    "niebla": (nv_niebla, "{A}, {b} y {c} se mezclan como niebla"), "ascenso": (nv_ascenso, "Un color empuja al otro: {a}, {b} y {c}"),
+    "espejo": (nv_espejo, "Los dos lados iguales en {a} y {b}; {c} al fondo"), "dos_ritmos": (nv_dos_ritmos, "{A} a un lado, {b} al otro, cada uno a su ritmo"),
+    "destellos": (nv_destellos, "{A} y {b}, con destellos {c} muy suaves"), "cinta": (nv_cinta, "Una cinta pasa y deja todo {b}; a la vuelta, {c}"),
+    "solape": (nv_solape, "Manchas de {a}, {b} y {c} que se juntan y se separan"), "persiana": (nv_persiana, "Un foco {a} y otro {b}, que se van turnando"),
+    "abanico": (nv_abanico, "{B} y {c} se abren como abanico sobre {a}"), "hilo": (nv_hilo, "Un hilo {c} da la vuelta sobre {a} y {b}"),
+    "sol_bruma": (nv_sol_bruma, "{A} en una esquina, que se deshace en {b} y {c}"), "candil": (nv_candil, "Llamitas de {a}, {b} y {c}, cada una a su aire"),
+    "chimenea": (nv_chimenea, "Fuego {a} y {b}; alrededor, {c}"), "burbujas": (nv_burbujas, "Burbujas {c} que suben entre {a} y {b}"),
+    "nieve": (nv_nieve, "Copos {c} que caen sobre {a} y {b}"), "hojas": (nv_hojas, "Caen de lado a lado sobre {a} y {b}"),
+    "cometa": (nv_cometa, "Una luz {b} con cola {c} da vueltas sobre {a}"), "balanza": (nv_balanza, "{A} sube cuando {b} baja, como una balanza"),
+    "orbita": (nv_orbita, "{A} y {b} giran frente a frente sobre {c}"), "aurora": (nv_aurora, "Cortinas de {a}, {b} y {c} que ondulan"),
+    "dialogo": (nv_dialogo, "Un lado habla en {a} y el otro contesta en {b}"), "encuentro": (nv_encuentro, "{A} y {b} parten lejos y terminan juntos"),
+    "luna_pasa": (nv_luna_pasa, "Una luna {c} cruza despacio sobre {a} y {b}"), "bote": (nv_bote, "Un farol {c} se mece sobre agua {a} y {b}"),
+    "semillas": (nv_semillas, "Se prenden de a uno en {b} y {c} hasta llenar la pieza"), "cuerda": (nv_cuerda, "{A} y {b} vibran sobre {c}, como una cuerda"),
+    "telon": (nv_telon, "Se abre del medio a las puntas: {a}, {b} y {c}"), "tornasol": (nv_tornasol, "Cada foco cambia entre {a}, {b} y {c}"),
+    "pestanas": (nv_pestanas, "Parpadea lento entre {a} y {b}, con {c} al fondo"), "ronda": (nv_ronda, "Cada foco le pasa su color al de al lado: {a}, {b} y {c}"),
+    "lluvia": (nv_lluvia, "Gotas {c} sobre {a} y {b}"), "llovizna": (nv_llovizna, "Pocas gotas {c}, lentas, sobre {a} y {b}"),
+    "rayos": (nv_rayos, "Nubes {a} y {b}, y cada tanto un rayo {c}"), "neon_falla": (nv_neon_falla, "Letreros {a}, {b} y {c}; a veces uno falla"),
+    "autos": (nv_autos, "Pasa un auto: luz {c} adelante y {b} atrás"), "estrellas": (nv_estrellas, "Estrellas {c} que titilan sobre {a} y {b}"),
+    "fugaz": (nv_fugaz, "Cada tanto, una estrella {c} cruza el cielo {a}"), "ventanas": (nv_ventanas, "Ventanas {c} que se prenden y se apagan en la noche"),
+    "bichitos": (nv_bichitos, "Puntitos {c} que aparecen entre {a} y {b}"), "una_respira": (nv_una_respira, "Un solo foco va de {a} a {b}; el resto, apagado"),
+    "dos_lamparas": (nv_dos_lamparas, "{A} a un lado, {b} al otro y apenas {c} al fondo"), "pasillo": (nv_pasillo, "Se prende por tramos, como si alguien caminara"),
+    "una_cambia": (nv_una_cambia, "Una luz al fondo que pasa por {a}, {b} y {c}"),
+    "trabajo": (nv_trabajo, "{A} firme donde trabajas; el fondo va de {b} a {c}"), "lectura": (nv_lectura, "{A} de un lado para leer; el resto, {b} y {c}"),
+    "ventana_sol": (nv_sol_ventana, "Claridad de un lado, y nubes que pasan en {c}"), "animo": (nv_animo, "Una ola corta {c} empuja sobre {a} y {b}"),
+    "abrazo": (es_abrazo, "{A} y {b} se acercan hasta volverse {c}"), "respirar": (es_respirar, "{A} y {b} respiran hasta calzar en {c}"),
+    "petalos": (es_petalos, "Pétalos {b} y {c} que caen sobre {a}"), "cortina": (es_cortina, "El sol {c} se mueve sobre {a} y {b}"),
+    "luna": (es_luna, "{A} de un lado y {b} del otro, con el borde que se mueve"), "nube": (es_nube, "Nubes {a}, {b} y {c} que se deshacen"),
+    "vals": (es_vals, "{B} y {c} giran por la pieza sin soltarse"), "velas": (es_velas, "Una vela a cada lado, y el resto {b} en penumbra"),
+    "susurro": (es_susurro, "Una luz {c} camina bajito entre {a} y {b}"), "latido": (es_latido, "Pum-pum en {b} y {c}, muy suave"),
+    "copa": (es_copa, "{A} y {b} dan vueltas en la copa, con reflejo {c}"), "brasas": (es_brasas, "Brasas {a} que se avivan en {b} y {c}"),
+    "terciopelo": (es_terciopelo, "Un pliegue {b} recorre la pieza, con borde {c}"), "guirnalda": (es_guirnalda, "Luces {a} que titilan, y a ratos pasa otro color"),
+    "azotea": (es_azotea, "Cielo {a} y {b}, con ventanas que se prenden"), "hamaca": (es_hamaca, "Vaivén lento entre {a} y {b}"),
+    "medusas": (es_medusas, "Dos medusas, {c} y {d}, se abren y se cierran"), "palmeras": (es_palmeras, "Luz {c} y {d} entre hojas que se mecen"),
+    "cielo_fuego": (es_cielo_fuego, "Nubes {a} y {b} que se van poniendo {c}"), "lofi": (es_lofi_noche, "{A} a un lado, {c} al otro, con un compás lento"),
+    "tren": (es_tren, "Pasan luces {c} por la ventana, y a veces una estación"), "faro": (es_faro, "Un haz {c} da la vuelta sobre {a} y {b}"),
+    "charcos": (es_charcos, "Letreros de colores que tiemblan con cada gota"), "neon_noche": (es_neon_noche, "{A}, {b} y {c} se corren muy despacio"),
+    "vapor": (es_vapor, "{A} y {b} giran al revés uno del otro"),
+}
+_AL_REVES = {"marea", "opuestas", "ascenso", "burbujas", "abanico", "diagonal", "terciopelo", "latido", "telon"}      # pueden ir del fondo a la puerta o al revés
+_FIJO_LUGAR = {"trabajo", "lectura", "una_respira", "una_cambia", "dos_lamparas"}
+
+
+class _Variante(_Escena):              # el mismo movimiento, en otro sentido y a otra velocidad
+    def __init__(self, mov, pal, n=0, revez=False):
+        super().__init__(mov, pal)
+        self.vel, self.des = (1, .82, 1.2, .68, 1.34, .9, 1.1, .75, 1.27)[n % 9], n * 37.3
+        self.orden = [5, 4, 3, 2, 1, 0] if n % 2 else [0, 1, 2, 3, 4, 5]
+        if revez and n % 4 > 1:
+            self.orden = [(2, 1, 0, 5, 4, 3)[k] for k in self.orden]
+
+    def __call__(self, i, t):
+        return _de_lab(self.mov(self.c, self.orden[k_(i)], max(0.0, t) * self.vel + self.des))
+
+
+def _funcional(mov):
+    """Los que llevan un número en el nombre -> (función, descripción, segundos que dura)"""
+    m = re.match(r"(desp|foco|cuenta|pasos|series|aire|duermeluz|duerme)([\d-]+)$", mov)
+    if not m:
+        return None
+    q, n = m.groups()
+    if q == "desp":
+        return _despierta(int(n)), f"Sube sola en {n} minutos, de {{a}} a {{c}}", int(n) * 60
+    if q == "foco":
+        d = {"50": 10, "45": 15, "30": 5, "15": 3, "90": 15}[n]
+        return _bloques(int(n), d), f"{n} minutos en {{a}}; cuando cambia a {{b}}, {d} de descanso", (int(n) + d) * 60
+    if q == "cuenta":
+        paso = int(n) * 10
+        m_, s_ = divmod(paso, 60)
+        cada = "minuto" if paso == 60 else " y ".join(([f"{m_} minuto{'s' * (m_ > 1)}"] if m_ else []) + ([f"{s_} segundos"] if s_ else []))
+        return _cuenta(int(n)), f"Se apaga un foco cada {cada}; al final avisa en {{b}}", int(n) * 60 + 20
+    if q == "pasos":
+        x = int(n)
+        return _pasos(x), f"Cada foco es un turno de {f'{x} segundos' if x < 60 else '1 minuto' if x == 60 else f'{x // 60} minutos'}", x * 6
+    if q == "series":
+        a, b = map(int, n.split("-"))
+        return _series(a, b), f"{a} segundos dale, {b} en {{c}} para descansar", a + b
+    if q == "aire":
+        a, b, c_, d = map(int, n)
+        return _aire(a, b, c_, d), f"Inhala {a}, " + (f"sostén {b}, " if b else "") + f"bota {c_}" + (f", espera {d}" if d else "") + ": sigue la luz", a + b + c_ + d
+    return _duerme(int(n), .42 if q == "duermeluz" else 0.0), f"Baja sola en {n} minutos" + (" y deja un foco apenas prendido" if q == "duermeluz" else " hasta apagarse"), int(n) * 60
+
+
+_LUGAR = ("cerca, a la izquierda", "a la izquierda", "al fondo, a la izquierda", "al fondo, a la derecha", "a la derecha", "cerca, a la derecha")
+
+
+def _cuenta_fijo(ts):
+    n = [t.split("*")[0] for t in ts]
+    if len(ts) == 3:
+        return f"{n[0]} cerca, {n[1]} al medio y {n[2]} al fondo" if len(set(n)) == 3 else f"{n[0]} en casi todo, con {n[2]} al fondo" if n[0] == n[1] else f"{n[0]}, con {n[1]} al medio"
+    hay = [(x, _LUGAR[k]) for k, x in enumerate(n) if x != "nada"]
+    if len(hay) == 1:
+        return f"un solo foco {hay[0][0]}, {hay[0][1]}"
+    if len(hay) == 2:
+        return "dos focos: " + " y ".join(x for x, _ in hay) + ", el resto apagado" if hay[0][0] != hay[1][0] else f"dos focos {hay[0][0]}, el resto apagado"
+    x = list(dict.fromkeys(a for a, _ in hay))
+    return (", ".join(x[:-1]) + " y " + x[-1] if len(x) > 1 else x[0]) + (", el resto apagado" if len(hay) < 6 else ", cada foco con lo suyo")
+
+
+BAJOS_500, GRUPOS_500, SUB_500, CON_BLANCO, DURACION = set(), [], {}, set(), {}
+_usos = {}
+for _l in LISTA_500.strip().splitlines():
+    if _l.startswith("#"):
+        _grupo, _sub = _l[2:].split(" | ")
+        GRUPOS_500.append(_grupo)
+        SUB_500[_grupo] = _sub
+        continue
+    if not _l.strip():
+        continue
+    _nom, _mov, _ts = _l.split("|")
+    _ts = _ts.split()
+    _clave = "n_" + re.sub(r"[^a-z0-9]+", "_", _nom.lower().translate(str.maketrans("áéíóúüñ", "aeiouun")))
+    assert _clave not in EFECTOS, _clave
+    _cols = _P(" ".join(_tinte(x) for x in _ts))
+    _nombres = [x.split("*")[0].replace("palo-rosa", "palo rosa") for x in _ts]
+    AJUSTE_REC[_clave] = (100, 100)
+    if _mov == "=":
+        _k6 = _cols if len(_cols) == 6 else _cols + _cols[::-1]
+        _desc = _cuenta_fijo(_ts).replace("palo-rosa", "palo rosa").replace(" y índigo", " e índigo")
+        EFECTOS[_clave] = (_nom, "", _grupo, _desc[0].upper() + _desc[1:], [x for x in _k6 if max(x) > 0] or _k6, hacer_fijo("012345", _k6), 0.3, False)
+        COREO_DE[_clave] = ["012345", 0, 0, [list(c) for c in _k6]]
+        FIJOS.add(_clave)
+    else:
+        _fn = _funcional(_mov)
+        if _fn:
+            _esc, _desc, DURACION[_clave] = _Escena(_fn[0], _cols), _fn[1], _fn[2]
+        else:
+            _n = 0 if _mov in _FIJO_LUGAR else _usos.get(_mov, 0)
+            _usos[_mov] = _usos.get(_mov, 0) + 1
+            _esc, _desc = _Variante(_DICE[_mov][0], _cols, _n, _mov in _AL_REVES), _DICE[_mov][1]
+        _d = {x: _nombres[j % len(_nombres)] for j, x in enumerate("abcd")}
+        _d.update({x.upper(): v.capitalize() for x, v in list(_d.items())})
+        EFECTOS[_clave] = (_nom, "", _grupo, _desc.format(**_d).replace(" y índigo", " e índigo"), _cols, _esc, 0.08, False)
+        if _mov in ("trabajo", "lectura") or _mov.startswith("foco"):
+            CON_BLANCO.add(_clave)
+        if re.match("desp|duerme", _mov):
+            BAJOS_500.add(_clave)
+        elif re.match("cuenta|pasos|series|aire", _mov):
+            CON_SOMBRA.add(_clave)
+    if _grupo in GRUPOS_500[15:] and _clave not in BAJOS_500:
+        CON_SOMBRA.add(_clave)
+GRUPOS_DIA, GRUPOS_PAREJA, GRUPOS_NOCHE = GRUPOS_500[:7], GRUPOS_500[7:15], GRUPOS_500[15:]
+
+
 MOVS_MIO += list(CLASE_VIVA)
 
 
@@ -5000,7 +6091,7 @@ def ajuste_recomendado(k):
 #  - el color de cada foco se hace un poco más puro, sin bajarle la fuerza;
 #  - los focos a media fuerza suben (lo apagado sigue apagado), y si todo el efecto es bajito, sube entero.
 # Los que son para dormir no se tocan: esos tienen que ser bajos.
-BAJITOS = {"p_buenas_noches": 100, "p_despertar": 100, "es_dormirse": 70, "es_celu_f": 70, "es_bano_f": 60, "es_peli_f": 85, "es_hora": 100}   # clave -> fuerza %
+BAJITOS = {"p_buenas_noches": 100, "p_despertar": 100, "es_dormirse": 70, "es_celu_f": 70, "es_bano_f": 60, "es_peli_f": 85, "es_hora": 100, **dict.fromkeys(BAJOS_500, 100)}   # clave -> fuerza %
 POT = {"modo": None, "tope": 1.0, "t": 0.0}
 
 
@@ -5015,7 +6106,7 @@ def a_la_pieza(cols, modo):
         POT.update(modo=modo, tope=max(tope, .4), t=ahora)
     baja = math.exp(-max(0.0, min(1.0, ahora - POT["t"])) / 12)         # recuerda lo más fuerte de los últimos segundos
     POT["tope"], POT["t"] = max(tope, .4, POT["tope"] * baja), ahora
-    sube, g = 1 / POT["tope"], 1.0 if EFECTOS[modo][2] == "Para el día a día" else 1.2
+    sube, g = 1 / POT["tope"], 1.0 if EFECTOS[modo][2] == "Para el día a día" or EFECTOS[modo][2] in GRUPOS_DIA else 1.2
     e = .8 if EFECTOS[modo][7] else .62
     sale = []
     for c in cols:
@@ -5046,7 +6137,7 @@ _BLANCOS = [(2200, 255, 147, 44), (2700, 255, 169, 87), (3000, 255, 180, 107), (
 def grados_blanco(modo, rgb):
     """(grados, fuerza %) si ese color se puede hacer con la luz blanca; si no, (0, 100)"""
     m = max(rgb)
-    if m < 12 or not (modo in FIJOS or EFECTOS[modo][2] == "Para el día a día"):
+    if m < 12 or not (modo in FIJOS or modo in CON_BLANCO or EFECTOS[modo][2] == "Para el día a día"):
         return 0, 100
     r, g, b = [v * 255 / m for v in rgb]
     mejor = (99, 0)
