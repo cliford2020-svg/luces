@@ -10330,7 +10330,7 @@ async def cuidar(luz):
 
 async def vigilar_modo():
     """Lee modo.txt y cambia de efecto al instante."""
-    ultimo = object()
+    ultimo, t_cambio = object(), 0.0
     while True:
         leer_ajustes()
         try:
@@ -10340,14 +10340,16 @@ async def vigilar_modo():
         if m == "apagar" and type(ultimo) is object:
             ultimo = m                         # recién partiendo no se toca nada
         if m != ultimo:
-            ultimo = m
-            ESTADO["celular"] = m == "celular"
+            antes_m, ultimo = ultimo, m
+            t_cambio = time.time() if type(antes_m) is str else 0.0
             if m in EFECTOS:
                 ESTADO.update(modo=m, t_base=0.0, t_ref=time.time(), t_modo=time.time())
                 print(f"{EFECTOS[m][1]} {EFECTOS[m][0]}", flush=True)
             else:
                 ESTADO["modo"] = m if m == "apagar" else None      # "parar" solo suelta las luces; "apagar" las apaga
                 print("Apagadas" if m == "apagar" else "Luces sueltas", flush=True)
+        # sin un efecto prendido, el Mac suelta los focos: si se los queda, la app Govee y el iPhone los ven desconectados
+        ESTADO["celular"] = m == "celular" or (m not in EFECTOS and time.time() - t_cambio > 20)
         await asyncio.sleep(0.15)
 
 

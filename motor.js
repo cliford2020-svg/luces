@@ -401,10 +401,24 @@ const Nube = {
       this.focos = this.focos.filter(f => f.i >= 0);
       const n = this.focos.filter(f => f.i < 6).length; this.listo = n > 0;
       this.dice = n ? '' : luces.length ? 'Encontré luces Govee, pero no tus focos del techo. Agrégalos en la app Govee Home.' : 'La llave funciona, pero no hay focos en esa cuenta. Agrégalos en la app Govee Home y conéctalos al WiFi.';
-      this.n = n; this.pinta(); if (n) { this.leerVivas(); if (ACT) this.todos(); }
+      this.n = n; this.pinta(); if (n) { await this.revisar(); this.leerVivas(); if (ACT) this.todos(); }
     } catch (e) { this.dice = this.motivo(e); this.listo = false; this.pinta(); }
   },
   motivo(e) { return e.message === 'llave' ? 'Govee no aceptó esa llave. Cópiala entera, sin espacios.' : e.message === 'muchas' ? 'Govee pidió una pausa por muchas órdenes seguidas. Sigo solo en medio minuto.' : e instanceof TypeError ? 'No hay internet, o Govee no contesta. Prueba de nuevo.' : 'Govee contestó: ' + e.message; },
+  // ¿cuáles ve Govee? Cada foco por separado: uno desconectado no frena a los demás, y la página dice cuál es
+  async revisar() {
+    await Promise.all(this.focos.map(async f => {
+      try { const c = (await this.pedir('device/state', { sku: f.sku, device: f.id })).payload.capabilities || [], o = c.find(x => x.instance === 'online'); this.marca(f, !!(o && o.state && o.state.value === false)); }
+      catch (e) { if (/offline/i.test(e.message)) this.marca(f, true); }
+    })); this.pinta();
+  },
+  marca(f, fuera) { if (!!f.fuera === fuera) return; f.fuera = fuera; f.on = null; f.col = null; this.pinta(); if (!fuera && (ACT || this.viva)) setTimeout(() => this.viva ? this.animar(this.viva) : this.todos(), 300); },
+  falla(f, e) { if (/offline/i.test(e.message)) this.marca(f, true); else this.error(this.motivo(e)); },
+  resumen() {
+    const mal = this.focos.filter(f => f.fuera && f.i < 6).sort((a, b) => a.i - b.i), tele = this.focos.some(f => f.fuera && f.i === 6), bien = this.n - mal.length;
+    if (!mal.length) return (this.n === 6 ? 'Tus seis focos están conectados' : `Encontré ${this.n} de 6 focos`) + (tele ? '. La luz de la tele está sin internet' : '');
+    return (bien ? `${bien} de ${this.n} focos funcionando. Govee ve sin internet: ` + mal.map(f => LUGARES[f.i].toLowerCase()).join('; ') : 'Tu llave está bien, pero Govee ve tus focos sin internet') + '. Corta la luz en el interruptor 10 segundos y vuelve a prenderla. Los sigo buscando solo.';
+  },
   async leerVivas() {                      // las animaciones que Govee trae dentro de cada foco: siguen aunque cierres la página
     const f = this.focos.find(x => x.i < 6); if (!f) return;
     try { const c = (await this.pedir('device/scenes', { sku: f.sku, device: f.id })).payload.capabilities || [], o = c.flatMap(x => (x.parameters && x.parameters.options) || []); this.vivas = {}; for (const x of o) if (x.name && x.value) this.vivas[x.name] = x.value; pintaTab(); } catch (e) { }
@@ -422,7 +436,8 @@ const Nube = {
         f.col = w.c;
       }
       this.error();
-    } catch (e) { this.error(this.motivo(e)); }
+      this.marca(f, false);
+    } catch (e) { this.falla(f, e); }
     f.ocupado = false;
   },
   error(t) { if (this.dice !== (t || '')) { this.dice = t || ''; this.pinta(); } },
@@ -432,30 +447,30 @@ const Nube = {
       await Promise.all(this.focos.map(async f => { for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (vuelta === this.vuelta && ACT) await this.poner(f, w(f.i)); }));
     }, 250);
   },
-  async apagar() { clearTimeout(this.pend); this.vuelta = (this.vuelta || 0) + 1; this.viva = null; await Promise.all(this.focos.map(async f => { for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (ACT || this.viva) return; try { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; f.col = null; } catch (e) { this.error(this.motivo(e)); } })); },
+  async apagar() { clearTimeout(this.pend); this.vuelta = (this.vuelta || 0) + 1; this.viva = null; await Promise.all(this.focos.map(async f => { for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (ACT || this.viva) return; try { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; f.col = null; } catch (e) { this.falla(f, e); } })); },
   async animar(nombre) {                   // una animación de Govee en los focos elegidos
     const v = this.vivas[nombre]; if (!v) return; ACT = null; AUTO = null; clearTimeout(this.pend); this.vuelta = (this.vuelta || 0) + 1; this.viva = nombre; avisar();
     await Promise.all(this.focos.map(async f => {
       for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (this.viva !== nombre) return;
-      try { if (FOCOS[f.i] !== '1') { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; } else { if (f.on !== true) await this.orden(f, 'on_off', 'powerSwitch', 1); f.on = true; f.col = null; f.br = null; if (f.sku === 'H600D') await this.orden(f, 'dynamic_scene', 'lightScene', v); } this.error(); } catch (e) { this.error(this.motivo(e)); }
+      try { if (FOCOS[f.i] !== '1') { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; } else { if (f.on !== true) await this.orden(f, 'on_off', 'powerSwitch', 1); f.on = true; f.col = null; f.br = null; if (f.sku === 'H600D') await this.orden(f, 'dynamic_scene', 'lightScene', v); } this.error(); } catch (e) { this.falla(f, e); }
     })); avisar();
   },
-  brillo() { clearTimeout(this.pb); this.pb = setTimeout(() => { for (const f of this.focos) if (f.on) this.orden(f, 'range', 'brightness', Math.max(1, Math.round(BRILLO))).then(() => { f.br = BRILLO; }, e => this.error(this.motivo(e))); }, 350); },
+  brillo() { clearTimeout(this.pb); this.pb = setTimeout(() => { for (const f of this.focos) if (f.on && !f.fuera) this.orden(f, 'range', 'brightness', Math.max(1, Math.round(BRILLO))).then(() => { f.br = BRILLO; }, e => this.falla(f, e)); }, 350); },
   latir() {                                // movimiento: de a un foco, el que más se quedó atrás. Govee deja unas 10.000 órdenes al día
     if (!this.listo || !PY || !ACT || document.hidden || QUIETO) return; const ahora = Date.now(); if (ahora < this.pausa) return;
     const cada = this.hoy > 9000 ? 20000 : ahora < this.rapido ? 900 : 3000; if (ahora - (this.tMov || 0) < cada) return;
     const w = this.deseo(), dif = f => { const c = w(f.i).c; return f.on === false && Math.max(...c) < 8 ? 0 : !f.col ? 200 : Math.hypot(...c.map((v, j) => Math.sqrt(v * 255) - Math.sqrt(f.col[j] * 255))); };
-    const f = this.focos.filter(x => !x.ocupado && ahora - x.t > 1500).map(x => [dif(x), x]).sort((a, b) => b[0] - a[0])[0];
+    const f = this.focos.filter(x => !x.fuera && !x.ocupado && ahora - x.t > 1500).map(x => [dif(x), x]).sort((a, b) => b[0] - a[0])[0];
     if (f && f[0] > 9) { this.tMov = ahora; this.poner(f[1], w(f[1].i)); }
   },
   async mirar() {                          // si la apagaron desde el HomePod, Casa o el interruptor, se respeta
-    if (!this.listo || !(ACT || this.viva) || document.hidden) return; const l = this.focos.filter(f => f.i < 6 && f.on && !f.ocupado); if (!l.length) return; const f = l[this.gira = ((this.gira || 0) + 1) % l.length];
+    if (!this.listo || !(ACT || this.viva) || document.hidden) return; const l = this.focos.filter(f => f.i < 6 && f.on && !f.fuera && !f.ocupado); if (!l.length) return; const f = l[this.gira = ((this.gira || 0) + 1) % l.length];
     try { const s = (await this.pedir('device/state', { sku: f.sku, device: f.id })).payload.capabilities.find(c => c.instance === 'powerSwitch'); if (s && s.state && s.state.value === 0 && f.on && Date.now() - f.t > 8000) { for (const x of this.focos) { x.on = null; x.col = null; } ACT = null; AUTO = null; this.viva = null; avisar(); } } catch (e) { }
   },
   pinta() {
     const c = $('conexion'); c.hidden = false; c.className = 'nube';
     if (!this.si) c.innerHTML = `<div><b>Conecta tus luces por internet</b><p>Sirve en Safari, sin Bluetooth y sin el computador. Pide tu llave en la app Govee Home: Perfil, Configuración, Solicitar clave API. Después pégala aquí.</p><form id="fLlave"><input id="llave" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Llave de Govee" placeholder="Pega tu llave de Govee"><button>Conectar</button></form><small>Queda guardada solo en este aparato.</small>${this.dice ? `<p role="alert">${esc(this.dice)}</p>` : ''}${navigator.bluetooth ? '<button id="porBt">Prefiero usar Bluetooth</button>' : ''}</div>`;
-    else c.innerHTML = `<div class="fila"><span role="status">${esc(this.dice || (this.listo ? (this.n === 6 ? 'Tus seis focos están conectados' : `Encontré ${this.n} de 6 focos`) : 'Conectando…'))}</span>${this.listo && this.n === 6 && !this.dice ? '' : '<button id="otraVez">Buscar de nuevo</button>'}<button id="otraLlave">Cambiar llave</button></div>`;
+    else c.innerHTML = `<div class="fila"><span role="status">${esc(this.dice || (this.listo ? this.resumen() : 'Conectando…'))}</span>${this.listo && this.n === 6 && !this.dice && !this.focos.some(f => f.fuera) ? '' : '<button id="otraVez">Buscar de nuevo</button>'}<button id="otraLlave">Cambiar llave</button></div>`;
     const f = $('fLlave'); if (f) f.onsubmit = e => { e.preventDefault(); const k = $('llave').value.trim(); if (!k) return; this.llave = k; this.conectar().then(() => { if (/no aceptó/.test(this.dice)) { this.llave = ''; this.pinta(); } else guardar('govee_llave', k); }); };
     if ($('otraVez')) $('otraVez').onclick = () => this.conectar(); if ($('otraLlave')) $('otraLlave').onclick = () => { this.llave = ''; localStorage.removeItem('govee_llave'); this.listo = false; this.focos = []; this.dice = ''; this.pinta(); };
     if ($('porBt')) $('porBt').onclick = () => { guardar('por_bt', true); location.reload(); };
@@ -468,7 +483,7 @@ if (POR_NUBE) {
   const antes = { ...Motor };
   Object.assign(Motor, {
     nube: Nube,
-    async iniciar() { $('cargando').hidden = false; Nube.hoy = guardado('govee_dia', ['', 0])[0] === new Date().toDateString() ? guardado('govee_dia', ['', 0])[1] : 0; Nube.pinta(); if (Nube.si) Nube.conectar(); avisar(); try { await cargarMotor(); if (ACT) Nube.todos(); } catch (e) { $('cargando').textContent = 'No se pudo preparar la página. Revisa tu internet y recárgala.'; } setInterval(() => Nube.latir(), 300); setInterval(() => Nube.mirar(), 60000); },
+    async iniciar() { $('cargando').hidden = false; Nube.hoy = guardado('govee_dia', ['', 0])[0] === new Date().toDateString() ? guardado('govee_dia', ['', 0])[1] : 0; Nube.pinta(); if (Nube.si) Nube.conectar(); avisar(); try { await cargarMotor(); if (ACT) Nube.todos(); } catch (e) { $('cargando').textContent = 'No se pudo preparar la página. Revisa tu internet y recárgala.'; } setInterval(() => Nube.latir(), 300); setInterval(() => Nube.mirar(), 60000); setInterval(() => { if (Nube.listo && !document.hidden && Nube.focos.some(f => f.fuera && f.i < 6)) Nube.revisar(); }, 20000); },
     prender(k) { const r = RAPIDAS[k], n = r && Object.keys(Nube.vivas).find(x => r.test(x)); if (n) return Nube.animar(n); AUTO = null; Nube.viva = null; encender(k); Nube.todos(); avisar(); },
     pintar(cols) { if (PY) py.pintar(JSON.stringify(cols)); if (ACT !== 'pintar') this.prender('pintar'); else Nube.todos(); },
     ajustar(q, v) { antes.ajustar.call(this, q, v); if (q === 'brillo') Nube.brillo(); },
