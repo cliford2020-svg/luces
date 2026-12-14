@@ -185,6 +185,12 @@ def pieza(modo, t, brillo):
     cols = E.colores_pieza(modo, t, brillo)
     return [v for c in cols for v in c] + [v for c in cols for v in E.grados_blanco(modo, c)]
 
+def mas_luz(n):
+    E.LUZ['si'] = int(n)
+
+def pulso(n):
+    E.PULSO['n'] = int(n)
+
 def rapidez(m):
     return E.rapidez_modo(m)
 
@@ -205,8 +211,8 @@ def alimentar(a):
 def dj():
     return json.dumps(E.estado_dj())
 `);
-  for (const n of ['pintar', 'tocar', 'cuadro', 'pieza', 'rapidez', 'poner_mio', 'alimentar', 'dj']) py[n] = pyodide.globals.get(n);
-  PY = pyodide;
+  for (const n of ['pulso', 'pintar', 'tocar', 'cuadro', 'pieza', 'rapidez', 'mas_luz', 'poner_mio', 'alimentar', 'dj']) py[n] = pyodide.globals.get(n);
+  PY = pyodide; py.mas_luz(LUZ); py.pulso(PULSO_M);
   py.poner_mio(JSON.stringify(MIO.colores), MIO.mov);
   $('cargando').hidden = true;
 }
@@ -244,8 +250,8 @@ async function encenderMic() {
 }
 
 // ======================= Estado y bucle de luces =======================
-let ACT = null, AUTO = null, FIN_TEMP = 0, DJ = null;
-let BRILLO = guardado('brillo', 100), VEL = 100, QUIETO = guardado('quieto', false);
+let ACT = null, AUTO = null, FIN_TEMP = 0, TEMP_SUYO = false, DJ = null, PULSO_M = +guardado('pulso', 1);
+let BRILLO = guardado('brillo', 100), VEL = 100, QUIETO = guardado('quieto', false), LUZ = +guardado('luz', 0);
 let MIO = guardado('mio', { colores: [[255, 80, 150], [120, 80, 255], [255, 150, 60]], mov: 'Ola' });
 let POR = guardado('porEfecto', {});          // lo que la persona eligió para cada efecto: {clave: [vel, brillo]}
 let tBase = 0, tRef = performance.now();
@@ -256,6 +262,7 @@ function tiempo() {
 }
 function rebase() { tBase = tiempo(); tRef = performance.now(); }
 function encender(k) {
+  if (D.se_apaga[k]) { FIN_TEMP = Date.now() + D.se_apaga[k] * 60000; TEMP_SUYO = true; } else if (TEMP_SUYO) { FIN_TEMP = 0; TEMP_SUYO = false; }
   ACT = k; tBase = 0; tRef = performance.now();
   QUIETO = false; guardar('quieto', false);      // un efecto nuevo siempre parte moviéndose
   VEL = (POR[k] || [D.efectos[k][7]])[0];       // la intensidad es una sola para todo
@@ -269,12 +276,17 @@ async function apagarTodo() {
     await new Promise(r => setTimeout(r, 400));
   }
 }
+let VELA = null;                          // con una luz en movimiento, el celular no se duerme: él es quien las mueve
+async function despierto() {
+  try { if (ACT && !document.hidden && navigator.wakeLock) { if (!VELA || VELA.released) VELA = await navigator.wakeLock.request('screen'); } else if (VELA && !ACT) { await VELA.release(); VELA = null; } } catch (e) { }
+}
 function avisar() {
+  despierto();
   let mic = null;
   if (ACT && D.efectos[ACT][5]) mic = !audio ? 'Micrófono apagado' : audio.ctx.state !== 'running' ? 'Micrófono pausado: toca el efecto otra vez'
     : null;
   onEstado({ actual: ACT, auto: AUTO, temp: FIN_TEMP ? Math.max(1, Math.round((FIN_TEMP - Date.now()) / 1000)) : 0,
-    dj: DJ, mic, brillo: BRILLO, velocidad: VEL, quieto: QUIETO, mio: MIO });
+    dj: DJ, mic, brillo: BRILLO, velocidad: VEL, quieto: QUIETO, luz: LUZ, pulso: PULSO_M, mio: MIO });
 }
 
 // Un solo compás para todos: los colores se calculan en un mismo instante y salen juntos.
@@ -319,7 +331,7 @@ const Motor = {
   tocar(k, c) { if (PY) py.tocar(k, c[0], c[1], c[2]); },
   vivo() {                               // lo que están haciendo las luces en este instante, para dibujarlo
     if (!PY || !ACT) return null;
-    const p = py.cuadro(ACT, tiempo(), BRILLO / 100), v = p.toJs(); p.destroy(); return v;
+    const p = py.pieza(ACT, tiempo(), BRILLO / 100), v = p.toJs(); p.destroy(); return v;
   },
   parar() { apagarTodo(); avisar(); },
   ajustar(que, v) {
@@ -332,8 +344,10 @@ const Motor = {
     rebase(); VEL = D.efectos[ACT][7]; BRILLO = 100; guardar('brillo', 100); avisar();
   },
   quieto(si) { rebase(); QUIETO = si; tRef = performance.now(); guardar('quieto', si); avisar(); },
+  pulso(n) { PULSO_M = n; guardar('pulso', n); if (PY) py.pulso(n); avisar(); },
+  luz(n) { LUZ = n; guardar('luz', n); if (PY) py.mas_luz(n); avisar(); },
   aleatorio(tipo, min) { AUTO = tipo ? { tipo, cada: min, prox: 0 } : null; avisar(); },
-  temporizador(min) { FIN_TEMP = min ? Date.now() + min * 60000 : 0; avisar(); },
+  temporizador(min) { TEMP_SUYO = false; FIN_TEMP = min ? Date.now() + min * 60000 : 0; avisar(); },
   mio(colores, mov) {
     MIO = { colores, mov }; guardar('mio', MIO);
     if (PY) py.poner_mio(JSON.stringify(colores), mov);

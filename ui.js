@@ -1,26 +1,24 @@
 "use strict";
-// La página. No sabe cómo se manejan las luces: eso lo hace motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION='22';
+// Dormitorio: la página.  Cómo se manejan las luces lo sabe motor.js (celu por Bluetooth, o Mac por WiFi).
+const VERSION = '36';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const plano = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const ESTRELLA = '<svg viewBox="0 0 24 24"><path d="m12 3.500 2.600 5.400 5.900.8-4.300 4.100 1 5.900-5.200-2.800-5.200 2.800 1-5.900-4.300-4.100 5.900-.8z"/></svg>';
-const CORTE = 9;
+const uno = l => l[Math.floor(Math.random() * l.length)], azarEntre = (a, b) => a + Math.random() * (b - a);
+const aHex = c => c.map(x => Math.round(x).toString(16).padStart(2, '0')).join(''), deHex = h => [0, 2, 4].map(j => parseInt(h.slice(j, j + 2), 16));
+const QUIETO_PAGINA = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const TRAZO = {
+  foco: '<path d="M9 18h6M10 21h4M8.500 14.500A6 6 0 1 1 15.500 14.500c-.7.6-1 1.200-1 2h-5c0-.8-.3-1.400-1-2Z"/>', estrella: '<path d="m12 4 2.400 5 5.500.7-4 3.800 1 5.500-4.900-2.700L7.100 19l1-5.500-4-3.800 5.500-.7Z"/>',
+  sol: '<path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 3v1.500M12 19.500V21M3 12h1.500M19.500 12H21M5.600 5.600l1.100 1.100M17.300 17.300l1.100 1.100M5.600 18.400l1.100-1.100M17.300 6.700l1.100-1.100"/>'
+};
+const trazo = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${TRAZO[n]}</svg>`;
 
-let D = null;                                   // datos.json
-let S = { actual: null, auto: null, temp: 0, dj: null, brillo: 100, velocidad: 100, quieto: false };
-let FAV = guardado('fav', []), TAB = guardado('pestana16', 'Fijas'), ABIERTOS = new Set(), tocado = 0;
-
-// ---------- lista de efectos ----------
-function tarjeta(k, n) {
-  const e = D.efectos[k], fav = FAV.includes(k);
-  const [nom, resto] = e[0].split(' · ');
-  return `<div class="card${k === S.actual ? ' act' : ''}${n === 0 ? ' ancha' : ''}" data-k="${k}"><button class="ir"><canvas class="luz" width="${n === 0 ? 66 : 36}" height="${n === 0 ? 46 : 46}"></canvas>` +
-    `<span class="txt"><span class="nm">${esc(nom)}</span><span class="ds">${esc((resto ? resto + '. ' : '') + e[3])}</span></span></button>` +
-    `<button class="fav" aria-pressed="${fav}" aria-label="${fav ? 'Quitar de' : 'Guardar en'} favoritos: ${esc(e[0])}">${ESTRELLA}</button></div>`;
-}
+let D = null, S = { actual: null, auto: null, temp: 0, dj: null, brillo: 100, velocidad: 100, quieto: false }, tocado = 0;
+let FAV = guardado('fav', []), MIAS = guardado('inventos', []), INV = guardado('invento', null), ULTIMA = guardado('ultima', 'cielo');
+let CHIP = guardado('chip34', 'Atardecer'), ABIERTOS = new Set(), ESCONDIDOS = new Set(), PINT = null, HOJA = null, TAB = 'Ambientes', ABRE = {}, NOMBRE_YO = guardado('nombre', '');
+const LUGARES = ['Izquierda, cerca', 'Izquierda, centro', 'Izquierda, fondo', 'Derecha, fondo', 'Derecha, centro', 'Derecha, cerca'];
 const COMP = {};
 function compilar(txt) {            // igual que _compilar en efectos.py
   if (COMP[txt]) return COMP[txt];
@@ -40,7 +38,6 @@ function colores([txt, seg, piso, pal], t) {
     return g >= 0 ? [pal[(pasos[j][3] + g + ciclo) % 4], 1] : [pal[(ciclo + 3) % 4], piso];
   });
 }
-// ---------- qué color tiene cada foco en el segundo t: [[r,g,b] x 6] ----------
 let PREV = null, LUGAR = {};
 function focosDe(k, t) {
   const e = D.efectos[k];
@@ -55,269 +52,10 @@ async function cargarPrevias() {
   const j = await (await fetch('previas.json?v=' + VERSION)).json(), x = atob(j.d);
   j.b = Uint8Array.from(x, c => c.charCodeAt(0)); let z = 0; j.claves.forEach((k, i) => { LUGAR[k] = [z, j.cuadros[i]]; z += j.cuadros[i]; }); PREV = j;
 }
-const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
-// ---------- la pared: seis focos alumbrando desde arriba, del 1 al 6 ----------
-const MAPAS = {}, CURVA = new Uint8ClampedArray(4096).map((_, i) => 255 * Math.pow(i / 4095, 1 / 2.2));
-const LINEAL = new Float32Array(256).map((_, i) => Math.pow(i / 255, 1.3));
-function mapa(w, h, alto) {              // cuánta luz de cada foco le llega a cada punto de la pared (ángulo y distancia)
-  const id = w + 'x' + h; if (MAPAS[id]) return MAPAS[id];
-  const prof = .46, m = new Float32Array(w * h * 6);
-  for (let i = 0; i < 6; i++) {
-    let max = 0;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const dx = (x + .5) / w * 6 - i - .5, dy = (y + .5) / h * alto + .12, r = Math.hypot(dx, dy, prof);
-      const v = Math.pow(dy / r, 3) * prof / Math.pow(r, 1.6) * (Math.exp(-((dx / (.46 + .085 * dy)) ** 2)) + .035); m[(y * w + x) * 6 + i] = v; if (v > max) max = v;
-    }
-    for (let j = i; j < m.length; j += 6) m[j] /= max;
-  }
-  return MAPAS[id] = m;
-}
-const IMAGEN = new WeakMap();
-function iluminar(cv, cols, alto) {
-  const w = cv.width, h = cv.height, m = mapa(w, h, alto || 5.4);
-  let im = IMAGEN.get(cv); if (!im || im.width !== w || im.height !== h) { im = new ImageData(w, h); IMAGEN.set(cv, im); }
-  const l = new Float32Array(18), d = im.data;
-  for (let i = 0; i < 6; i++) for (let k = 0; k < 3; k++) l[i * 3 + k] = LINEAL[Math.max(0, Math.min(255, cols[i][k] | 0))];
-  for (let j = 0, p = 0, q = 0; j < w * h; j++, p += 6, q += 4) {
-    let R = .006, G = .0045, B = .009;
-    for (let i = 0; i < 6; i++) { const f = m[p + i]; R += f * l[i * 3]; G += f * l[i * 3 + 1]; B += f * l[i * 3 + 2]; }
-    const x = Math.max(R, G, B), e = x * 1.9, t = (e / (1 + e)) * 1.28 / x, blanco = Math.max(0, x - .85) * .07;   // sube sin perder el color
-    d[q] = CURVA[Math.min(4095, (R * t + blanco) * 4095 | 0)]; d[q + 1] = CURVA[Math.min(4095, (G * t + blanco) * 4095 | 0)]; d[q + 2] = CURVA[Math.min(4095, (B * t + blanco) * 4095 | 0)]; d[q + 3] = 255;
-  }
-  cv.getContext('2d').putImageData(im, 0, 0);
-}
-const QUIETO_PAGINA = matchMedia('(prefers-reduced-motion:reduce)').matches;
-const VISTAS = new Set(), ojo = new IntersectionObserver(es => es.forEach(x => x.isIntersecting ? VISTAS.add(x.target) : VISTAS.delete(x.target)), { rootMargin: '40px' });
-const mirar = raiz => raiz.querySelectorAll('.luz').forEach(c => ojo.observe(c));
-let suaves = APAGADOS.map(c => [...c]), tFoto = 0, antes = 0, nCuadro = 0;
-const DESTELLO = [0, 1, 2, 3, 4, 5].map(() => [null, 0]);          // lo que acabas de tocar, al tiro
-function queHacen(dt) {                    // de qué color está cada foco ahora
-  if (JUEGO === 'pintar') return PINT.map(c => c.map(v => v * Math.pow(S.brillo / 100, .6)));
-  let cols = APAGADOS;
-  if (S.actual) {
-    const v = Motor.vivo && Motor.vivo(), e = D.efectos[S.actual];
-    if (v) { const sube = Math.pow(S.brillo / 100, -.4); cols = [0, 1, 2, 3, 4, 5].map(i => [v[i * 3] * sube, v[i * 3 + 1] * sube, v[i * 3 + 2] * sube]); }
-    else if (S.actual === 'mi_efecto' && INV && INV.cols.length === 6 && INV.mov === 'Fijo') cols = INV.cols;
-    else { if (!S.quieto) tFoto += dt * S.velocidad / (e[7] || 100); cols = focosDe(S.actual, tFoto); }
-  }
-  if (JUEGO === 'tocar') cols = cols.map((c, i) => { const [x, t] = DESTELLO[i], f = x ? Math.max(0, 1 - (performance.now() - t) / 900) ** 2 : 0; return c.map((v, m) => Math.max(v, x ? x[m] * f : 0)); });
-  return cols;
-}
-function cuadro(ahora) {
-  requestAnimationFrame(cuadro);
-  if (!D || document.hidden || ahora - antes < 30) return;
-  const dt = Math.min(.1, (ahora - antes) / 1000); antes = ahora; nCuadro++;
-  const cols = queHacen(dt);
-  suaves = suaves.map((c, i) => c.map((v, m) => v + (cols[i][m] - v) * (cols[i][m] > v ? .75 : .4)));
-  const cv = $('foto');
-  if (scrollY < cv.clientHeight) {
-    const an = cv.clientWidth > 700 ? 120 : 72, al = Math.round(an * cv.clientHeight / cv.clientWidth);
-    if (cv.width !== an || cv.height !== al) { cv.width = an; cv.height = al; delete MAPAS[an + 'x' + al]; }
-    iluminar(cv, suaves, 5.4);
-  }
-  if (nCuadro % 8 === 0) {
-    const m = suaves.reduce((a, b) => Math.max(...b) > Math.max(...a) ? b : a), x = Math.max(...m), c = x > 40 ? m.map(v => v * 255 / x) : [255, 255, 255], e = document.documentElement.style;
-    e.setProperty('--viva', `rgb(${c.map(v => v | 0)})`); e.setProperty('--sobre', c[0] * .3 + c[1] * .59 + c[2] * .11 > 120 ? '#15111c' : '#fff');
-  }
-  if (nCuadro % 2) return;
-  const t = QUIETO_PAGINA ? 3 : ahora / 1000;
-  VISTAS.forEach(cv => {
-    if (!cv.isConnected) return VISTAS.delete(cv);
-    const k = cv.closest('.card').dataset.k, inv = k.startsWith('inv:') && GUARDADOS[+k.slice(4)], e = inv ? null : D.efectos[k];
-    const fija = inv ? true : !!e[9] && !!e[10]; if (fija && cv.dataset.lista) return;
-    if (!inv && !e[10] && !PREV) return;
-    iluminar(cv, inv ? coloresInvento(inv) : focosDe(k, t), 5.4); if (fija) cv.dataset.lista = 1;
-  });
-}
-requestAnimationFrame(cuadro);
-
-function bloque(titulo, sub, ks) {
-  const todo = ABIERTOS.has(titulo) || ks.length <= CORTE + 4;
-  return `<section data-g="${esc(titulo)}">${titulo === TAB ? '' : `<h2>${esc(titulo)}</h2>`}<p class="sub">${esc(sub)}</p>` +
-    `<div class="grid">${(todo ? ks : ks.slice(0, CORTE)).map(tarjeta).join('')}</div>` +
-    (todo && ks.length <= CORTE + 4 ? '' : `<button class="mas">${todo ? 'Ver menos' : 'Ver las ' + ks.length}</button>`) + '</section>';
-}
-function pintaLista() {
-  const q = plano($('buscar').value.trim());
-  $('crear').hidden = TAB !== 'Crear' || !!q;
-  let h = '';
-  if (q) {
-    const pals = q.split(/\s+/);
-    const ks = Object.keys(D.efectos).sort((a, b) => b.startsWith('fj_') - a.startsWith('fj_')).filter(k => { const e = D.efectos[k], t = plano(e[0] + ' ' + e[2] + ' ' + e[3]); return e[2] !== 'Creado por ti' && pals.every(p => t.includes(p)); });
-    h = ks.length ? `<section><h2>${ks.length} ${ks.length === 1 ? 'luz' : 'luces'}</h2><p class="sub">${ks.length > 60 ? 'Van los primeros 60. Escribe otra palabra para achicar la lista.' : 'En todas las pestañas'}</p><div class="grid">${ks.slice(0, 60).map(tarjeta).join('')}</div></section>`
-      : '<p class="vacio">No hay luces con esas palabras. Prueba con un color, un lugar o un momento, como «rosa» o «leer».</p>';
-  } else if (TAB === 'Favoritos') {
-    const ks = FAV.filter(k => D.efectos[k]);
-    if (GUARDADOS.length) h += `<section><h2>Tus inventos</h2><p class="sub">Los que guardaste al inventar o pintar</p><div class="grid">${GUARDADOS.map((g, i) => tarjetaInvento(g, i)).join('')}</div></section>`;
-    h += ks.length ? `<section><h2>Favoritos</h2><p class="sub">Los que guardaste con la estrella</p><div class="grid">${ks.map(tarjeta).join('')}</div></section>`
-      : GUARDADOS.length ? '' : '<p class="vacio">Todavía no guardas ninguno. Toca la estrella de una luz y aparece aquí.</p>';
-  } else if (TAB !== 'Crear') {
-    const gs = D.categorias.find(c => c[0] === TAB)[1];
-    if (gs.length > 4) h += `<div id="atajos" role="group" aria-label="Ir a un grupo">${gs.map(g => `<button class="atajo" data-g="${esc(g)}">${esc(g)}</button>`).join('')}</div>`;
-    for (const g of gs)
-      h += bloque(g, D.sub[g], Object.keys(D.efectos).filter(k => D.efectos[k][2] === g && !ESCONDIDOS.has(k)));
-  }
-  $('lista').innerHTML = h; mirar($('lista'));
-  pintaOreja();
-}
-function pintaPestanas() {
-  $('pestanas').innerHTML = [...D.categorias.map(c => c[0]), 'Favoritos', 'Crear'].map(t => `<button aria-current="${t === TAB}" data-t="${t}">${t}</button>`).join('');
-}
-$('pestanas').onclick = e => {
-  const b = e.target.closest('button'); if (!b) return;
-  if (ELIGE && b.dataset.t === 'Crear') return;
-  TAB = b.dataset.t; guardar('pestana16', TAB); $('buscar').value = '';
-  $('pestanas').querySelectorAll('button').forEach(x => x.setAttribute('aria-current', x === b));
-  pintaLista();
-  const p = $('pestanas'); p.scrollTo({ left: b.offsetLeft - 60, behavior: 'smooth' });
-  const tope = $('lista').offsetTop - p.offsetHeight - 26;
-  if (scrollY > tope) scrollTo(0, tope);
-};
-let tBuscar; $('buscar').oninput = () => { clearTimeout(tBuscar); tBuscar = setTimeout(pintaLista, 150); };
-$('lista').onclick = e => {
-  const at = e.target.closest('.atajo');
-  if (at) return scrollTo({ top: document.querySelector(`section[data-g="${at.dataset.g}"]`).getBoundingClientRect().top + scrollY - $('pestanas').offsetHeight - 12, behavior: QUIETO_PAGINA ? 'auto' : 'smooth' });
-  const card = e.target.closest('.card'), mas = e.target.closest('.mas');
-  if (mas) {
-    const s = mas.closest('section'), g = s.dataset.g, cerrar = ABIERTOS.has(g);
-    cerrar ? ABIERTOS.delete(g) : ABIERTOS.add(g); pintaLista();
-    if (cerrar) document.querySelector(`section[data-g="${g}"]`).scrollIntoView();
-  } else if (card) {
-    const k = card.dataset.k;
-    if (k.startsWith('inv:')) {
-      if (ELIGE) { $('eligeTxt').textContent = 'Tus inventos no sirven para esto. Elige una de otra pestaña.'; return; }
-      const g = GUARDADOS[+k.slice(4)];
-      if (e.target.closest('.fav')) { GUARDADOS = GUARDADOS.filter(x => x !== g); guardar('inventos', GUARDADOS); pintaLista(); }
-      else { salirJuego(); usarInvento(g); }
-      return;
-    }
-    if (ELIGE) return elegida(k);
-    if (e.target.closest('.fav')) {
-      FAV = FAV.includes(k) ? FAV.filter(x => x !== k) : [...FAV, k]; guardar('fav', FAV);
-      if (TAB === 'Favoritos' && !$('buscar').value) pintaLista(); else { const b = card.querySelector('.fav'), si = FAV.includes(k); b.setAttribute('aria-pressed', si); b.setAttribute('aria-label', (si ? 'Quitar de' : 'Guardar en') + ' favoritos: ' + D.efectos[k][0]); }
-    } else { tocado = 0; salirJuego(); tFoto = 0; Motor.prender(k); }
-  }
-};
-
-// ---------- estado que manda el motor ----------
-function onEstado(n) {
-  if (!D) return;
-  const cambio = n.actual !== S.actual;
-  if (cambio) tocado = 0;
-  if (Date.now() - tocado < 1500) { n.brillo = S.brillo; n.velocidad = S.velocidad; }   // no le muevas la barra mientras la mueve
-  S = { ...S, ...n };
-  const e = S.actual && D.efectos[S.actual];
-  document.querySelectorAll('.card').forEach(c => c.classList.toggle('act', c.dataset.k === S.actual));
-  const [nom, resto] = !e ? ['Luces apagadas'] : S.actual === 'mi_efecto' && INV ? [INV.nombre] : e[0].split(' · ');
-  if ($('ahora').textContent !== nom) { $('ahora').textContent = nom; $('ahora').classList.remove('entra'); void $('ahora').offsetWidth; $('ahora').classList.add('entra'); caber(); }
-  $('detalle').textContent = S.actual === 'mi_efecto' && INV ? dice(INV) : e ? (resto ? resto + '. ' : '') + e[3] : 'Elige una, o deja que la app te invente otra';
-  $('bQuieto').classList.toggle('on', !!S.quieto); $('bAuto').classList.toggle('on', !!S.auto); $('bTemp').classList.toggle('on', S.temp > 0);
-  $('filaVel').hidden = !e || !!e[9] || S.actual === 'pintar' || S.actual === 'tocar' || S.actual === 'mi_efecto' && (inventoFijo(INV) || esNoche(INV));
-  if (JUEGO && S.actual !== JUEGO && Date.now() - tJuego > 2500) salirJuego(); $('bQuieto').textContent = S.quieto ? 'Seguir' : 'Detener';
-  pintaBarras(); pintaModos(); pintaOreja();
-  if (!MIO_LISTO && S.mio && !/^=|\|/.test(S.mio.mov)) { MIO_LISTO = true; SEL = S.mio.colores.map(aHex); MOV = S.mio.mov; pintaCrear(); }
-}
-function caber() {                       // achica el nombre hasta que quepa la palabra más larga
-  const h = $('ahora'); h.style.fontSize = '';
-  for (let f = parseFloat(getComputedStyle(h).fontSize); h.scrollWidth > h.clientWidth + 1 && f > 22;) h.style.fontSize = (f -= 2) + 'px';
-}
-addEventListener('resize', caber); if (document.fonts) document.fonts.ready.then(caber);
-function pintaBarras() {
-  const e = S.actual && D.efectos[S.actual];
-  for (const [id, out, v] of [['brillo', 'vb', S.brillo], ['velocidad', 'vv', S.velocidad]]) {
-    const el = $(id); if (+el.value !== v) el.value = v;
-    el.style.setProperty('--p', (v - el.min) / (el.max - el.min) * 100 + '%');
-    $(out).textContent = id === 'velocidad' && e && e[9] ? 'Fijo' : v + '%';
-  }
-  $('bReset').hidden = !e || (S.brillo === e[8] && (e[9] || S.velocidad === e[7]));
-}
-for (const id of ['brillo', 'velocidad']) $(id).oninput = () => { tocado = Date.now(); S[id] = +$(id).value; pintaBarras(); Motor.ajustar(id, S[id]); };
-$('bReset').onclick = () => { tocado = 0; Motor.restablecer(); };
-function pintaModos() {
-  const c = [];
-  if (S.auto) c.push(`Al azar: ${D.tipos[S.auto.tipo][0].toLowerCase()}, cada ${S.auto.cada} min`);
-  if (S.temp > 0) { const m = Math.ceil(S.temp / 60); c.push('Se apaga en ' + (m >= 60 ? Math.floor(m / 60) + ' h ' + m % 60 + ' min' : m + ' min')); }
-  if (S.dj && S.actual) {
-    if (S.actual === 'dj') { if (S.dj.genero || S.dj.parte) c.push(`<i style="background:${S.dj.color}"></i>${esc([S.dj.genero, S.dj.parte.toLowerCase()].filter(Boolean).join(', '))}`); }
-    else if (S.dj.vibra && S.actual === 'pz_vibra') c.push(`<i style="background:${S.dj.color}"></i>${esc(S.dj.vibra.replace(/^\S+\s/, ''))}`);
-    c.push(S.dj.a_tiempo && S.dj.bpm ? `Pegado al ritmo, ${S.dj.bpm} BPM` : S.dj.volumen < .03 ? 'No escucho música' : 'Buscando el ritmo');
-  }
-  if (S.mic) c.push(esc(S.mic));
-  const h = c.map(x => `<span class="chip">${x}</span>`).join('');
-  if ($('modos').innerHTML !== h) $('modos').innerHTML = h;
-}
-
-// ---------- con qué micrófono escucha (solo con el Mac) ----------
-let orejaT = 0;
-function pintaOreja() {
-  const conMusica = S.actual && D.efectos[S.actual][5];
-  $('oreja').hidden = !Motor.oreja || !(TAB === 'Música' || conMusica) || !!$('buscar').value.trim();
-  if ($('oreja').hidden) return;
-  $('oreja').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.o === S.oreja));
-  const oye = S.dj && S.dj.oye, cambiando = Date.now() - orejaT < 8000;
-  $('orejaTxt').textContent = !conMusica ? (S.oreja === 'iphone' ? 'Deja el iPhone al lado del HomePod y elige un efecto de música.' : 'Elige un efecto de música para empezar a escuchar.')
-    : oye === S.oreja ? (oye === 'iphone' ? 'Escuchando por el iPhone. Déjalo al lado del HomePod.' : 'Escuchando por el Mac.')
-    : cambiando ? 'Cambiando de micrófono…'
-    : S.oreja === 'iphone' && oye === 'mac' ? 'El Mac todavía no ve el iPhone, así que escucha con el suyo. Déjalo bloqueado al lado del HomePod y se cambia solo.' : 'Esperando el micrófono…';
-}
-$('oreja').onclick = e => { const b = e.target.closest('button'); if (b) { orejaT = Date.now(); S.oreja = b.dataset.o; pintaOreja(); Motor.oreja(b.dataset.o); } };
-
-// ---------- botones de abajo ----------
-$('stop').onclick = () => { salirJuego(); Motor.parar(); };
-$('bQuieto').onclick = () => Motor.quieto(!S.quieto);
-function hoja(t, p, h, alTocar) {
-  $('hT').textContent = t; $('hP').textContent = p; $('hO').innerHTML = h; $('hoja').hidden = false; $('hC').focus({ preventScroll: true });
-  $('hO').onclick = e => { const b = e.target.closest('button'); if (b) alTocar(b); };
-}
-const cerrarHoja = () => { $('hoja').hidden = true; };
-$('hC').onclick = cerrarHoja;
-$('hoja').onclick = e => { if (e.target.id === 'hoja') cerrarHoja(); };
-document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarHoja(); });
-let tipo = 'tranquilo';
-$('bAuto').onclick = () => hoja('Al azar', 'Va cambiando solo de efecto, cada uno con su velocidad e intensidad.',
-  '<h3>Qué efectos</h3><div class="ops">' + Object.entries(D.tipos).map(([k, v]) => `<button data-t="${k}" aria-pressed="${k === tipo}">${v[0]}</button>`).join('') + '</div>' +
-  '<h3>Cambiar cada</h3><div class="ops">' + [1, 3, 5, 10].map(m => `<button data-m="${m}">${m} min</button>`).join('') +
-  (S.auto ? '<button class="full" data-off="1">Desactivar</button>' : '') + '</div>', b => {
-    if (b.dataset.t) { tipo = b.dataset.t; $('hO').querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', x === b)); return; }
-    Motor.aleatorio(b.dataset.off ? null : tipo, +b.dataset.m); cerrarHoja();
-  });
-$('bTemp').onclick = () => hoja('Apagar en', 'Las luces se apagan solas cuando se acabe el tiempo.',
-  '<div class="ops">' + [[15, '15 min'], [30, '30 min'], [60, '1 hora'], [90, '1 h 30'], [120, '2 horas'], [180, '3 horas']].map(([m, n]) => `<button data-m="${m}">${n}</button>`).join('') +
-  (S.temp > 0 ? '<button class="full" data-m="0">Cancelar el timer</button>' : '') + '</div>', b => { Motor.temporizador(+b.dataset.m); cerrarHoja(); });
-
-// ---------- crear ----------
-const COLS = ['ff0000', 'ff3c00', 'ff7800', 'ffb400', 'ffe600', 'b4ff00', '00ff3c', '00ffa0', '00e6ff', '0096ff', '0028ff', '5a00ff', '9600ff', 'd200ff', 'ff00c8', 'ff0078',
-  'ffffff', 'ffb4c8', 'ffc8a0', 'fff0a0', 'b4ffc8', 'a0e6ff', 'c8b4ff', 'ffa0e6'];
-const aHex = c => c.map(x => x.toString(16).padStart(2, '0')).join('');
-const deHex = h => [0, 2, 4].map(j => parseInt(h.slice(j, j + 2), 16));
-let SEL = ['ff0078', '9600ff', 'ff7800'], MOV = 'Ola', MIO_LISTO = false;
-function pintaCrear() {
-  $('paleta').innerHTML = COLS.map(c => `<button aria-label="Color ${c}" aria-pressed="${SEL.includes(c)}" data-c="${c}" style="background:#${c}"></button>`).join('');
-  $('elegidos').innerHTML = SEL.length ? SEL.map((c, i) => `<span style="background:#${c}">${i + 1}</span>`).join('') : 'Toca los colores de arriba';
-  $('nsel').textContent = SEL.length + ' de 6';
-  $('prenderMio').disabled = !SEL.length;
-  $('movs').innerHTML = Object.entries(D.movs).map(([g, l]) => `<div class="gr">${g}</div>` + l.map(m => `<button class="mv" aria-pressed="${m === MOV}" data-m="${m}">${m}</button>`).join('')).join('');
-}
-$('paleta').onclick = e => { const b = e.target.closest('button'); if (!b) return; const c = b.dataset.c; SEL = SEL.includes(c) ? SEL.filter(x => x !== c) : SEL.length < 6 ? [...SEL, c] : SEL; pintaCrear(); };
-$('elegidos').onclick = e => { const s = e.target.closest('span'); if (s) { SEL.splice(+s.textContent - 1, 1); pintaCrear(); } };
-$('movs').onclick = e => { const b = e.target.closest('.mv'); if (b) { MOV = b.dataset.m; pintaCrear(); } };
-$('prenderMio').onclick = () => { salirJuego(); usarInvento({ nombre: 'Tu mezcla', cols: SEL.map(deHex), mov: MOV }); };
-
-// ======================= Jugar =======================
-let ESCONDIDOS = new Set(), JUEGO = null, tJuego = 0, TINTA = 'ff0000', PINT = APAGADOS.map(c => [...c]);
-let INV = guardado('invento', null), GUARDADOS = guardado('inventos', []), ESTILO = 'Sorpresa';
-const uno = l => l[Math.floor(Math.random() * l.length)], azarEntre = (a, b) => a + Math.random() * (b - a);
-const TINTAS = ['ff0000', 'ff5000', 'ffb000', 'ffe800', '80ff00', '00ff30', '00ffb0', '00d0ff', '0070ff', '0010ff', '7000ff', 'ff00c0', 'ff0060'];
 function tono(h, s = 1, v = 1) {
   const f = n => { const k = (n + h * 6) % 6; return Math.round(255 * v * (1 - s * Math.max(0, Math.min(k, 4 - k, 1)))); };
   return [f(5), f(3), f(1)];
 }
-// ---- Inventa una: colores que combinan + un movimiento + un nombre, distinto cada vez ----
-const COSA = ['Mango', 'Pantera', 'Volcán', 'Cometa', 'Sirena', 'Jaguar', 'Tucán', 'Guayaba', 'Selva', 'Martini', 'Cassette', 'Tigre', 'Tornado', 'Maracuyá', 'Dragón', 'Flamenco', 'Satélite', 'Coctel', 'Iguana', 'Trueno', 'Papaya', 'Espejismo'];
-const COMO = ['de medianoche', 'en Tokio', 'a las 3', 'sin dormir', 'en llamas', 'del futuro', 'con hielo', 'en Marte', 'al revés', 'sin frenos', 'en La Habana', 'con limón', 'de contrabando', 'en Las Vegas', 'sin permiso', 'en el espacio', 'de verano'];
-const SUAVES = ['Seda', 'Luna', 'Durazno', 'Canela', 'Nube', 'Terciopelo', 'Miel', 'Pétalo', 'Brisa', 'Lavanda', 'Siesta', 'Marea', 'Almendra', 'Rocío', 'Susurro', 'Perla'];
-const COMO2 = ['de domingo', 'en voz baja', 'en cámara lenta', 'con lluvia', 'bajo las sábanas', 'sin apuro', 'de abril', 'frente al mar', 'a escondidas', 'de madrugada', 'con vainilla', 'de invierno'];
-// paletas armadas a mano: el primero manda, el segundo acompaña, el tercero y el cuarto dan el acento
 const PALETAS = {
   'Romántica': ['ffb38a c9a2ff ff9db4', 'ff9aa8 ffd0c0 f0a0e8', 'ffa884 a4b4ff e0a4f0', 'd85090 ff9c8c ffc8a0', 'b04078 ffa07c e890c0', 'ffa04c d0485c ff8c90', 'e888b0 b890f0 ffd8c0', 'c03c58 ff8488 ffb070', '9060d0 ff90b8 ffc0a0', 'f07868 ffac78 e080b0'],
   'Relajo': ['5078c8 4c98b0 d0e8ff', 'ffa87c ff9c94 ffe2bc', '3878c8 48c8c0 ffd0a0', '6858d0 5090e0 c0a8ff', '28a078 60d0b0 ffe0a0', 'd87848 ffb070 a070c0', '4060c0 9070e0 ff9898', '308898 70c8b0 ffc890', '8870d8 c090f0 ffb898', 'e8a058 d07068 8068b8'],
@@ -335,7 +73,6 @@ function variar(h) {                       // corre apenas el tono, para que nun
   const t = (M === r ? (g - b) / d + 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6;
   return aHex(tono((t + azarEntre(-.028, .028) + 1) % 1, d / M, M));
 }
-// lo que entiende cuando le escriben: [palabras, colores, ánimo]
 const SABE = [
   ['rojo roja rojos pasion fuego infierno', 'ff2028 f04030 ff7030'], ['azul azules', '2050f0 3890f0 1830b0'], ['celeste cielo', '58b8f8 a0d8ff 3880e0'], ['verde verdes', '30c060 70e080 108858'],
   ['morado morada violeta purpura uva', '8838e8 b060f0 5828c0'], ['lila lavanda', 'b890ff d8a8ff 8868e0'], ['rosa rosado rosada', 'ff80a8 ffa8c0 f04888'], ['fucsia magenta', 'ff2090 d020b0 ff60b0'],
@@ -354,121 +91,338 @@ const SABE = [
   ['gamer juego jugar videojuego play consola setup stream', 'ff2880 20d0f0 7030ff', 'Gamer'], ['soledad solo sola lampara vela triste', 'ffb468 4868ff 9050f0', 'Una luz'],
   ['fijo fija quieto quieta', '', 'Fija'], ['lento lenta', '', 'Relajo'], ['rapido rapida fuerte energia', '', 'Loca'],
 ].map(([p, c, a]) => [new Set(p.split(' ')), c ? c.split(' ') : [], a]);
-let PEDIDO = '', DICE = '';
 function entender(txt) {
   const ps = plano(txt).split(/[^a-z0-9]+/).filter(p => p.length > 2), hay = SABE.filter(x => ps.some(p => x[0].has(p) || x[0].has(p.replace(/(e?s)$/, ''))));
   const animo = (hay.filter(x => x[2]).pop() || [])[2], soloColor = hay.filter(x => SABE.indexOf(x) < 15), mandan = soloColor.length ? soloColor : hay.filter(x => x[1].length);
-  const pal = []; for (let j = 0; j < 3; j++) for (const x of mandan) if (pal.length < 4 && x[1][j]) pal.push(x[1][j]);
+  const va = x => ps.findIndex(p => x[0].has(p) || x[0].has(p.replace(/(e?s)$/, ''))); mandan.sort((x, y) => va(x) - va(y));      // lo primero que dices es lo que manda
+  const pal = mandan.length ? [...mandan[0][1], ...mandan.slice(1, 3).map(x => x[1][0])].slice(0, 4) : [];
   return { hay: hay.length > 0, animo, pal };
 }
-function inventar(dejar) {                 // dejar: 'colores' o 'mov' = se queda con eso y cambia lo otro
-  const antes = INV && INV.base ? INV : null, e = PEDIDO ? entender(PEDIDO) : {};
-  DICE = PEDIDO && !e.hay ? 'Esas palabras no las conozco, así que improvisé. Prueba con colores, lugares o momentos.' : '';
-  let animo = ESTILO !== 'Sorpresa' ? ESTILO : e.animo || uno(['Romántica', 'Relajo', 'Amigos', 'Loca', 'Fija', 'Gamer', 'Noche', 'Una luz']);
-  if (dejar && antes) animo = antes.animo;
-  const base = dejar === 'colores' && antes ? antes.base : (e.pal && e.pal.length ? e.pal : uno(PALETAS[animo].filter(p => !antes || p !== antes.de)).split(' ')).map(variar);
-  let cols, mov = 'Fijo';
-  if (animo === 'Una luz') {               // un solo foco prendido, cada vez en otra parte
-    const k = Math.floor(Math.random() * 6);
-    cols = [0, 1, 2, 3, 4, 5].map(j => j === k ? FOCO(uno(base)).map(Math.round) : [0, 0, 0]);
-  } else if (animo === 'Fija') {                  // cada foco con su color y su fuerza: el fondo más hondo, un acento
-    const dib = uno(['012102', '001120', '010012', '021120', '011022', '012210', '100021']), f = uno([[1, .9, .75, .75, .9, 1], [.75, .9, 1, 1, .9, .75], [1, .8, .7, .7, .8, 1], [.7, .75, .8, .9, 1, 1]]);
-    cols = [...dib].map((j, i) => fuerza(FOCO(base[+j % base.length]), f[i]));
-  } else {
-    cols = base.map((h, i) => fuerza(FOCO(h), i === 0 && (animo === 'Romántica' || animo === 'Relajo') ? .8 : animo === 'Romántica' || animo === 'Relajo' ? .93 : 1));
-    mov = dejar === 'mov' && antes ? antes.mov : uno(D.vivos[animo].filter(m => !INV || m !== INV.mov));
+
+// ======================= La hora =======================
+let AHORA_ES = () => new Date();
+const EN_CHILE = /Santiago/.test(Intl.DateTimeFormat().resolvedOptions().timeZone);
+function sol(f) {                          // sale y se pone, en minutos (igual que sol_de_hoy en efectos.py)
+  if (!EN_CHILE) return [390, 1200];
+  const n = Math.floor((f - new Date(f.getFullYear(), 0, 0)) / 864e5), g = 2 * Math.PI * (n - 81) / 365, dec = .4093 * Math.sin(g), eq = 9.87 * Math.sin(2 * g) - 7.53 * Math.cos(g) - 1.5 * Math.sin(g);
+  const medio = 720 + 4 * 70.66 - eq - f.getTimezoneOffset(), a = Math.acos(Math.max(-1, Math.min(1, (-.01454 - Math.sin(-.5838) * Math.sin(dec)) / (Math.cos(.5838) * Math.cos(dec))))) * 720 / Math.PI;
+  return [medio - a, medio + a];
+}
+const minutos = () => { const f = AHORA_ES(); return f.getHours() * 60 + f.getMinutes(); }, enReloj = m => Math.floor(m / 60) + ':' + String(Math.round(m) % 60).padStart(2, '0');
+function parteDelDia() { const m = minutos(), [a, b] = sol(AHORA_ES()); return m < a - 45 || m > b + 50 ? 'Noche' : m < a + 50 ? 'Amanecer' : m < b - 80 ? 'Día' : 'Atardecer'; }
+const puntosCielo = () => { const [a, b] = sol(AHORA_ES()); return D.cielo.map(([d, x, n, ...c]) => ({ m: (d === 'sale' ? a : d === 'pone' ? b : 0) + x, n, c })); };
+function nombreCielo() { const ps = puntosCielo(), m = minutos(); return ps.reduce((p, q) => Math.abs(q.m - m) < Math.abs(p.m - m) ? q : p).n; }
+const lapso = n => n < 60 ? (n === 1 ? '1 minuto' : n + ' minutos') : Math.round(n / 60) === 1 ? '1 hora' : Math.round(n / 60) + ' horas';
+const saludoDe = h => h < 5 || h >= 20 ? 'Buenas noches' : h < 12 ? 'Buenos días' : 'Buenas tardes';
+const saludar = () => saludoDe(AHORA_ES().getHours()) + (NOMBRE_YO ? ', ' + NOMBRE_YO : '');
+function pintaHora() {
+  if (!D) return;
+  const m = minutos(), [a, b] = sol(AHORA_ES()), ps = puntosCielo(), falta = Math.round(b - m);
+  $('franja').style.background = `linear-gradient(90deg,${ps.map(p => `#${p.c[1]} ${(p.m / 14.4).toFixed(1)}%`).join(',')})`;
+  $('marca').style.left = m / 14.4 + '%';
+  $('hola').textContent = $('holaGrande').textContent = saludar(); if (!$('fNombre').hidden) $('holaGrande').textContent = '¿Cómo te llamas?';
+  $('resumen').textContent = `Son las ${enReloj(m)}. ` + (m < a ? `El sol sale a las ${enReloj(a)}.` : falta > 90 ? `Quedan ${lapso(falta)} de sol.` : falta > 1 ? `El sol se pone en ${lapso(falta)}.` : falta > -70 ? 'El sol se acaba de poner.' : 'Ya es de noche.');
+  $('cieloTxt').textContent = S.actual === 'cielo' ? nombreCielo() : 'Los colores del cielo de ahora';
+  const k = m >= 300 && m < 660 ? 'md_buenos' : m >= 660 && m < 1290 ? 'md_llegue' : 'md_dormir';
+  $('momento').dataset.k = k; $('momNom').textContent = D.efectos[k][0]; $('momTxt').textContent = S.actual === k ? 'En eso estamos' : D.efectos[k][3]; $('momento').setAttribute('aria-pressed', S.actual === k);
+  const p = parteDelDia(); if (p !== pintaHora.p) { pintaHora.p = p; Fondo.pensar(); }
+}
+setInterval(pintaHora, 10000);
+function bienvenida() {                    // al abrir la página después de un rato: primero te saluda
+  const hace = Date.now() - guardado('visto', 0), sigue = () => document.body.classList.remove('saluda'); guardar('visto', Date.now());
+  if (!NOMBRE_YO && !Motor.despertar) {    // primera vez en un celular: pregunta cómo te llamas (queda solo en ese aparato)
+    $('fNombre').hidden = false; $('fNombre').onsubmit = e => { e.preventDefault(); NOMBRE_YO = $('suNombre').value.trim(); guardar('nombre', NOMBRE_YO); $('fNombre').hidden = true; pintaHora(); setTimeout(sigue, 1900); }; return;
   }
-  const calma = ['Romántica', 'Relajo', 'Noche', 'Una luz'].includes(animo);
-  usarInvento({ nombre: uno(calma ? SUAVES : COSA) + ' ' + uno(calma ? COMO2 : COMO), cols, mov, base, animo });
+  if (QUIETO_PAGINA || hace < 20 * 60000) return sigue();
+  setTimeout(sigue, 2900); $('saludo').onclick = sigue;
 }
-function usarInvento(g) { INV = g; guardar('invento', g); tocado = 0; tFoto = 0; Motor.mio(g.cols, g.mov); if (S.actual === 'mi_efecto') onEstado({}); }
-function tarjetaInvento(g, i) {
-  return `<div class="card" data-k="inv:${i}"><button class="ir"><canvas class="luz" width="36" height="46"></canvas><span class="txt"><span class="nm">${esc(g.nombre)}</span><span class="ds">${esc(g.mov === 'Fijo' && !g.dice ? 'Quieta' : dice(g))}</span></span></button>` +
-    `<button class="fav" aria-pressed="true" aria-label="Borrar ${esc(g.nombre)}">${ESTRELLA}</button></div>`;
+setInterval(() => { if (!document.hidden) guardar('visto', Date.now()); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && D && Date.now() - guardado('visto', 0) > 20 * 60000) { document.body.classList.add('saluda'); pintaHora(); bienvenida(); } });
+function hablar(t) {                       // la voz la pone este aparato
+  if (!guardado('voz', true) || !window.speechSynthesis) return;
+  const v = speechSynthesis.getVoices().filter(x => /^es/i.test(x.lang)), u = new SpeechSynthesisUtterance(t);
+  u.voice = ['es-CL', 'es-MX', 'es-US', 'es-419', 'es-ES'].map(l => v.find(x => x.lang.replace('_', '-') === l)).find(Boolean) || v[0] || null; u.lang = u.voice ? u.voice.lang : 'es-MX'; u.rate = .96;
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
 }
-function guardarInvento(g, b) {
-  if (g) { GUARDADOS = [g, ...GUARDADOS.filter(x => x.nombre !== g.nombre)].slice(0, 60); guardar('inventos', GUARDADOS); if (TAB === 'Favoritos') pintaLista(); }
-  b.textContent = 'Guardada en Favoritos'; setTimeout(() => { if (b.isConnected) b.textContent = 'Guardar'; }, 1800);
+const enVoz = m => { const h = Math.floor(m / 60) % 12 || 12, n = m % 60; return (h === 1 ? 'Es la una' : 'Son las ' + h) + (n ? ' y ' + (n === 15 ? 'cuarto' : n === 30 ? 'media' : n) : ''); };
+function frase(k) {
+  const yo = NOMBRE_YO ? ', ' + NOMBRE_YO : '', m = minutos();
+  return { md_buenos: `Buenos días${yo}. ${enVoz(m)}.`, md_llegue: `${saludoDe(Math.floor(m / 60))}${yo}. Qué bueno que llegaste.`, md_dormir: `Buenas noches${yo}. Que descanses.` }[k];
 }
-$('jInventar').onclick = () => { if (JUEGO) salirJuego(); inventar(); PANEL = 'inventar'; pintaPanel(); scrollTo({ top: 0, behavior: 'smooth' }); };
-// ---- Pintar y Tocar: la pared de arriba responde a los dedos ----
-let PANEL = null, CINTA = null, vuelta = null;         // CINTA: ritmo grabado [[ms, foco, color]]
-function pintaPanel() {
-  const p = $('panel'); p.hidden = !PANEL; $('jPintar').setAttribute('aria-pressed', JUEGO === 'pintar'); $('jTocar').setAttribute('aria-pressed', JUEGO === 'tocar');
-  document.body.classList.toggle('jugando', !!JUEGO); document.body.classList.toggle('con-panel', !!PANEL);
-  for (const [id, t] of [['jPerf', 'perf'], ['jMezcla', 'mezcla'], ['jFoto', 'foto'], ['jDos', 'dos'], ['jNoche', 'noche']]) $(id).setAttribute('aria-pressed', PANEL === t);
-  if (!PANEL) return;
-  if (TALLER[PANEL]) { p.innerHTML = TALLER[PANEL].html(); if (TALLER[PANEL].listo) TALLER[PANEL].listo(); return; }
-  const b = (a, t, si) => `<button data-a="${a}"${si === undefined ? '' : ` aria-pressed="${si}"`}>${t}</button>`;
-  if (PANEL === 'inventar') {
-    p.innerHTML = `<form id="pedido"><label for="idea">¿Qué quieres ver?</label><div><input id="idea" type="text" maxlength="80" autocomplete="off" enterkeyhint="go" placeholder="noche en la playa con mi pareja" value="${esc(PEDIDO)}"><button>Crear</button></div></form>` +
-      (DICE ? `<p role="status">${DICE}</p>` : '') + '<div class="accs tres">' + ['Sorpresa', 'Romántica', 'Relajo', 'Amigos', 'Loca', 'Gamer', 'Noche', 'Una luz', 'Fija'].map(x => b('estilo:' + x, x, x === ESTILO)).join('') + '</div><div class="accs">' +
-      b('inv:mov', 'Otros colores') + (INV && INV.mov !== 'Fijo' ? b('inv:colores', 'Otro movimiento') : '') + b('guardar', 'Guardar') + '</div>';
-    $('pedido').onsubmit = e => { e.preventDefault(); PEDIDO = $('idea').value.trim(); $('idea').blur(); ESTILO = 'Sorpresa'; inventar(); pintaPanel(); };
-    return;
+$('momento').onclick = () => { const k = $('momento').dataset.k; if (S.actual === k) return apagar(); prender(k); };
+
+// ======================= El fondo: tomas de dron de verdad (Mixkit, licencia gratuita) =======================
+const TOMAS = { laguna: ['Laguna turquesa', 2890, 1080], isla: ['Isla con arrecife', 2888, 1080], arena: ['Banco de arena', 1575, 720], malibu: ['Malibú, California', 31699, 720], venice: ['Venice, California', 27052, 720], rosado: ['Mar al atardecer', 1568, 720], angeles: ['Los Ángeles de noche', 31695, 720] };
+const FOTO = { llamas: 20425, mar: 4119, rosado: 1568, cordillera: 30976, tropical: 2168, soltormenta: 26532, ipanema: 44499, alba: 6850, angeles: 27052, rayoverde: 6734, solrojo: 4477, primera: 1086, desierto: 50134,
+  electrica: '4059', bosque: 50847, granizo: 28087, tbosque: 22728, bosquealba: 529, tormenta: 29354, volcan: 49570, huracan: 44981, escampa: 21576, cascada: 2213, nevazon: 3350, niebla: '28342', aurora: 4037, selva: '5039', fogata: 22730, luciernagas: 34742, lava: 4426,
+  bora: 2890, surf: 48525, arrecife: 44868, fondo: 35659, beachclub: 2888, marnoche: 1280, hielo: 4039, miami: 41160, estrellas: 46101, tokio: 4447, medianoche: 31695, ruta: '42037', galaxia: 30889, lluvia: 48004, eclipse: 46119 };
+const fotoDe = k => FOTO[(k || '').replace(/^ob_/, '')], urlFoto = id => `https://assets.mixkit.co/videos/${id}/${id}-thumb-360-${typeof id === 'string' ? 2 : 0}.jpg`;      // los que parten oscuros usan otro cuadro
+const POR_HORA = { Amanecer: ['malibu', 'rosado'], 'Día': ['laguna', 'isla', 'arena'], Atardecer: ['venice', 'rosado'], Noche: ['angeles'] };
+const Fondo = {
+  elegido: guardado('fondo', ''), lista: [], i: 0, cual: 0,
+  pensar() {                               // si la luz prendida es un lugar, la pantalla te lleva ahí; si no, el cielo de la hora
+    const k = S.actual === 'mi_efecto' && INV ? INV.mov.replace(/^=/, '') : S.actual, id = !this.elegido && k && fotoDe(k), l = this.elegido && TOMAS[this.elegido] ? [this.elegido] : id ? [+id] : POR_HORA[parteDelDia()];
+    if (l.join() === this.lista.join()) return; this.lista = l; this.i = 0; this.pone();
+  },
+  elegir(k) { this.elegido = k; guardar('fondo', k); this.pensar(); },
+  pone() {                                 // dos videos que se van fundiendo: nunca se ve el corte
+    const v = $('v' + (this.cual ^ 1)), otro = $('v' + this.cual), x = this.lista[this.i], [, id, alto] = TOMAS[x] || Object.values(TOMAS).find(y => y[1] === x) || [0, x, 720], alt = innerWidth > 800 ? alto : 720;
+    const entra = () => { if (v.dataset.turno !== t) return; this.cual ^= 1; v.classList.add('ve'); otro.classList.remove('ve'); if (QUIETO_PAGINA) v.pause(); setTimeout(() => { if (!otro.classList.contains('ve')) otro.pause(); }, 2200); };
+    const t = v.dataset.turno = String(Math.random()); v.onplaying = null; v.ontimeupdate = null;
+    v.src = `https://assets.mixkit.co/videos/${id}/${id}-${alt}.mp4`; v.playbackRate = .8;
+    v.onplaying = () => { v.onplaying = null; v.playbackRate = .8; entra(); };
+    v.ontimeupdate = () => { if (v.duration && v.currentTime > v.duration - 2.2) { v.ontimeupdate = null; this.i = (this.i + 1) % this.lista.length; this.pone(); } };
+    v.play().catch(() => { });
   }
-  const tocar = PANEL === 'tocar';
-  p.innerHTML = `<p>${tocar ? 'Toca los números de arriba, con varios dedos si quieres.' : 'Elige un color y pasa el dedo por los números de arriba.'}</p><div class="tintas">` +
-    `<button class="azar" data-c="azar" aria-label="Color al azar" aria-pressed="${TINTA === 'azar'}"></button>` + TINTAS.map(c => `<button data-c="${c}" aria-label="Color ${c}" aria-pressed="${TINTA === c}" style="background:#${c}"></button>`).join('') +
-    (tocar ? '' : `<button class="nada" data-c="000000" aria-label="Apagar ese foco" aria-pressed="${TINTA === '000000'}"></button>`) + `<button data-c="fff0e0" aria-label="Blanco" aria-pressed="${TINTA === 'fff0e0'}" style="background:#fff0e0"></button></div><div class="accs">` +
-    (tocar ? (CINTA && CINTA.lista ? b('borrar', 'Parar el ritmo') : CINTA ? b('repetir', 'Repetir lo que toqué') : b('grabar', 'Grabar un ritmo')) : b('todas', 'Todas igual') + b('revolver', 'Revolver') + b('guardar', 'Guardar')) + b('salir', 'Listo') + '</div>';
-}
-function entrarJuego(j) {
-  if (JUEGO === j) return salirJuego();
-  pararCinta(); 
-  if (j === 'pintar') {                                  // parte con los colores que ya había
-    const hay = suaves.some(c => Math.max(...c) > 25);
-    PINT = hay ? suaves.map(c => { const m = Math.max(...c); return m < 20 ? [0, 0, 0] : c.map(v => Math.round(v * 255 / m)); }) : ['ff0000', '0010ff', 'ff0000', '0010ff', 'ff0000', '0010ff'].map(deHex);
-    Motor.pintar(PINT);
-  } else { TINTA = 'azar'; Motor.prender('tocar'); }
-  JUEGO = PANEL = j; tJuego = Date.now(); pintaPanel(); scrollTo({ top: 0, behavior: 'smooth' });
-}
-function salirJuego() { dejarDeElegir(); if (!JUEGO && !PANEL) return; pararCinta(); JUEGO = PANEL = null; pintaPanel(); }
-$('jPintar').onclick = () => entrarJuego('pintar'); $('jTocar').onclick = () => entrarJuego('tocar');
-$('dedos').innerHTML = [1, 2, 3, 4, 5, 6].map(n => `<button data-n="${n - 1}" aria-label="Foco ${n}">${n}</button>`).join('');
-const colorTinta = () => TINTA === 'azar' ? deHex(uno(TINTAS)) : deHex(TINTA), DEDO = {};
-function golpear(n, col) { DESTELLO[n] = [col, performance.now()]; Motor.tocar(n, col); }
-function usarFoco(n) {
-  tJuego = Date.now(); const c = colorTinta();
-  if (JUEGO === 'pintar') { PINT[n] = c; Motor.pintar(PINT); }
-  else { golpear(n, c); if (CINTA && !CINTA.lista) { if (!CINTA.golpes.length) CINTA.t0 = performance.now(); CINTA.golpes.push([performance.now() - CINTA.t0, n, c]); } }
-}
-const focoEn = e => Math.max(0, Math.min(5, Math.floor(e.clientX / innerWidth * 6)));
-$('dedos').onpointerdown = e => { e.preventDefault(); DEDO[e.pointerId] = focoEn(e); try { $('dedos').setPointerCapture(e.pointerId); } catch (x) { } usarFoco(DEDO[e.pointerId]); };
-$('dedos').onpointermove = e => { if (DEDO[e.pointerId] === undefined) return; const n = focoEn(e); if (n !== DEDO[e.pointerId]) { DEDO[e.pointerId] = n; usarFoco(n); } };
-$('dedos').onpointerup = $('dedos').onpointercancel = e => { delete DEDO[e.pointerId]; };
-$('dedos').onclick = e => { if (e.detail === 0 && e.target.dataset.n) usarFoco(+e.target.dataset.n); };       // con teclado
-document.addEventListener('keydown', e => { if (JUEGO && !e.repeat && /^[1-6]$/.test(e.key) && e.target.tagName !== 'INPUT') usarFoco(+e.key - 1); });
-function pararCinta() { clearInterval(vuelta); vuelta = null; CINTA = null; }
-function repetir() {
-  const g = CINTA.golpes; if (!g.length) { pararCinta(); return; }
-  const fin = g[g.length - 1][0], paso = g.length > 1 ? fin / (g.length - 1) : 600, largo = Math.max(400, fin + Math.min(900, paso)), t0 = performance.now(); let v = 0, i = 0;
-  CINTA.lista = true;
-  vuelta = setInterval(() => { const t = performance.now() - t0; while (t >= v * largo + g[i][0]) { golpear(g[i][1], g[i][2]); if (++i === g.length) { i = 0; v++; } } }, 12);
-}
-$('panel').onclick = e => {
-  const b = e.target.closest('button'); if (!b || b.closest('form')) return;
-  if (TALLER[PANEL]) { const a = b.dataset.a || '', i = a.indexOf(':'); return TALLER[PANEL].clic(i < 0 ? a : a.slice(0, i), i < 0 ? '' : a.slice(i + 1), b); }
-  if (b.dataset.c) { TINTA = b.dataset.c; pintaPanel(); return; }
-  const [a, x] = b.dataset.a.split(':');
-  if (a === 'estilo') { ESTILO = x; inventar(); }
-  else if (a === 'inv') inventar(x);
-  else if (a === 'guardar') return guardarInvento(JUEGO === 'pintar' ? { nombre: uno(COSA) + ' ' + uno(COMO), cols: PINT.map(c => [...c]), mov: 'Fijo' } : INV, b);
-  else if (a === 'todas') { const c = colorTinta(); PINT = PINT.map(() => [...c]); Motor.pintar(PINT); }
-  else if (a === 'revolver') { const p = uno(PALETAS.Fija).split(' ').map(h => FOCO(variar(h)).map(Math.round)); PINT = PINT.map(() => uno(p)); Motor.pintar(PINT); }
-  else if (a === 'grabar') CINTA = { golpes: [] };
-  else if (a === 'repetir') repetir();
-  else if (a === 'borrar') pararCinta();
-  else if (a === 'salir') return salirJuego();
-  pintaPanel();
 };
+document.addEventListener('visibilitychange', () => { const v = $('v' + Fondo.cual); if (document.hidden) v.pause(); else if (!QUIETO_PAGINA) v.play().catch(() => { }); });
+addEventListener('scroll', () => { document.documentElement.style.setProperty('--baja', Math.min(1, scrollY / (innerHeight * .55)).toFixed(3)); }, { passive: true });
+
+// ======================= Escenas y efectos =======================
+const NO_VAN = /juego de la|juegos y|ruleta|pinball|billar/i, limpia = g => g.replace(/ ·$/, '');
+const deGrupo = g => Object.keys(D.efectos).filter(k => D.efectos[k][2] === g && !ESCONDIDOS.has(k) && !NO_VAN.test(D.efectos[k][0]));
+const de = t => { const c = D.categorias.find(c => c[0] === t); return c ? c[1].filter(g => !NO_VAN.test(g)).map(g => [limpia(g), deGrupo(g)]) : []; };
+const gruposMomento = t => D.momentos[t].map(m => [m[0], m[3].filter(k => D.efectos[k])]);
+function muestra(k) {                      // el color de los seis focos, en un círculo
+  const e = D.efectos[k]; if (!PREV && !e[10]) return e[4];
+  const m = focosDe(k, 2.5), v = m.map(c => { const x = Math.max(...c); return x < 25 ? null : c.map(y => 255 * Math.pow(Math.max(0, y) / x, .8) * (.55 + .45 * x / 255)); }).filter(Boolean); return v.length ? colores3([0, 1, 2, 3, 4, 5].filter(i => v[i]).map(i => v[i])) : e[4];
+}
+const colores3 = cs => { const v = cs.filter(c => Math.max(...c) > 20).map(c => `rgb(${c.map(Math.round)})`); return v.length > 1 ? `linear-gradient(160deg,${v.join(',')})` : v[0] || '#333'; };
+const tarjeta = (k, nom, txt, cols, grande) => {
+  const si = k.startsWith('mia:') ? S.actual === 'mi_efecto' && INV && INV.nombre === nom : S.actual === k, id = fotoDe(k);
+  return `<button class="esc${si ? ' on' : ''}${grande ? ' grande' : ''}${id ? ' lugar' : ''}" data-k="${esc(k)}" aria-pressed="${si}"${cols ? ` style="${cols.map((c, i) => `--c${i}:rgb(${c.map(Math.round)})`).join(';')}"` : ''}>${id ? `<img src="${urlFoto(id)}" alt="" loading="lazy" onerror="this.parentNode.classList.remove('lugar');this.remove()"><i></i>` : ''}<b>${esc(nom)}</b>${txt ? `<small>${esc(txt)}</small>` : ''}</button>`;
+};
+const deColeccion = (k, conTexto, grande) => tarjeta(k, D.efectos[k][0], conTexto ? D.efectos[k][3] : '', null, grande);
+const sinMic = ks => ks.filter(k => !D.efectos[k][5]), junta = (...l) => sinMic([...new Set(l.flat().flatMap(g => g[1]))]);
+const DE_ANTES = {                         // las demás luces, cada una en la familia que le toca
+  'Atardeceres y amaneceres': () => junta(de('Atardecer'), gruposMomento('Atardecer')), 'Bosques y tormentas': () => [...deGrupo('Lluvia y truenos'), ...deGrupo('Naturaleza'), ...deGrupo('Océano y bosque')],
+  'Playa y mar': () => junta(de('Playa')), 'Noche y ciudad': () => junta(de('Noche'), gruposMomento('Noche')), Elegantes: () => junta(de('Pololeo'), de('Cómodas'), de('Fijas'), de('Los dos'), de('Tranquilas')), 'Con energía': () => junta(de('Gamer'), de('Bacán'), de('Locas'), de('Amigos'))
+};
+const memo = {}; function familia(g) {
+  if (memo[g]) return memo[g]; const nuevas = (D.grupos.find(x => x[0] === g) || [, []])[1], ya = new Set(nuevas.map(k => D.efectos[k][0]));
+  return memo[g] = { nuevas, resto: DE_ANTES[g]().filter(k => { const n = D.efectos[k][0].split(' · ')[0]; return ya.has(n) ? false : ya.add(n); }) };
+}
+function pintaTab() {
+  if (!D) return;
+  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === TAB));
+  let h = '';
+  if (TAB === 'Ambientes') {
+    const tuyas = MIAS.map((g, i) => tarjeta('mia:' + i, g.nombre, '', [0, 1, 2, 3, 4, 5].map(j => g.cols[j % g.cols.length]))).join('') + FAV.filter(k => D.efectos[k]).map(k => tarjeta(k, D.efectos[k][0].split(' · ')[0])).join('');
+    h = (tuyas ? `<h2>Tuyas</h2><div class="grilla" id="mias">${tuyas}</div>` : '') + Object.keys(DE_ANTES).map(g => {
+      const { nuevas, resto } = familia(g), n = ABRE[g] || (nuevas.length ? 0 : 8), falta = resto.length - n;
+      return `<h2>${g}</h2><div class="grilla">${nuevas.map((k, j) => deColeccion(k, !j, !j)).join('')}${resto.slice(0, n).map(k => tarjeta(k, D.efectos[k][0].split(' · ')[0])).join('')}</div>${falta > 0 ? `<button class="vermas" data-g="${g}">Mostrar más</button>` : ''}`;
+    }).join('');
+  } else if (TAB === 'Música') {
+    h = `<div class="fila pulso"><span>Movimiento</span><div class="seg" id="pulso">${[[1, 'Apenas'], [2, 'Con ritmo'], [3, 'Fiesta']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === (+S.pulso || 1)}">${t}</button>`).join('')}</div></div><div class="grilla">${D.coleccion['Música'].map((k, j) => deColeccion(k, true, !j)).join('')}</div><p class="nada" id="oigo"></p>`;
+  } else if (TAB === 'Mi día') {
+    const d = S.agenda && S.agenda.despertar;
+    h = `<div class="caja" id="estudio"><h2>Estudiar</h2><div class="seg" data-e="luz">${[['poca', 'Poca luz'], ['media', 'Media'], ['harta', 'Harta luz']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === EST[0]}">${t}</button>`).join('')}</div>
+      <div class="fondos" data-e="col">${[['blanco', 'Todo blanco', 'ffe4c8'], ['azul', 'Azul', '1a6bff'], ['verde', 'Verde', '20d98a'], ['violeta', 'Violeta', '8a35ff'], ['ambar', 'Ámbar', 'ff9a20'], ['rosado', 'Rosado', 'ff3d8b']].map(([v, t, c]) => `<button data-v="${v}" aria-pressed="${v === EST[1]}"><i style="background:#${c}"></i>${t}</button>`).join('')}</div>
+      <button class="lleno" id="bEst">${/^est_/.test(S.actual || '') ? 'Estudiando' : 'Prender para estudiar'}</button></div>
+      <div class="grilla">${D.coleccion['Mi día'].filter(k => k !== 'md_foco').map(k => deColeccion(k, true)).join('')}</div>` + (Motor.despertar ? `<div class="fila alarma"><div><b>Despertarme con luz</b><small>Parte 10 minutos antes. Necesita el Mac prendido.</small></div><input type="time" id="hDesp" aria-label="Hora de despertar" value="${d || '07:30'}"><button id="bDesp" role="switch" aria-checked="${!!d}" aria-label="Despertarme con luz"></button></div>` : '');
+  } else h = hacerGusto();
+  $('panel').innerHTML = h; $('panel').querySelectorAll('.esc').forEach(x => { MIRA.observe(x); colorea(x); }); pintaOigo(); if (TAB === 'A mi gusto') armarGusto();
+}
+let EST = guardado('estudio', ['media', 'azul']);
+function estudiar() { guardar('estudio', EST); prender('est_' + EST.join('_')); }
+$('tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; TAB = b.dataset.v; pintaTab(); };
+const SE_VEN = new Set(), MIRA = new IntersectionObserver(l => l.forEach(x => { x.isIntersecting ? SE_VEN.add(x.target) : SE_VEN.delete(x.target); }));
+function colorea(x) {                      // cada tarjeta es la pieza en chico: los seis focos en su lugar, haciendo lo que hacen de verdad
+  const k = x.dataset.k; if (k.startsWith('mia:') || !D.efectos[k]) return;
+  const m = focosDe(k, performance.now() / 1000 * (D.efectos[k][7] / 100)); if (m === APAGADOS) { x.style.background = D.efectos[k][4]; return; } x.style.background = '';
+  m.forEach((c, i) => x.style.setProperty('--c' + i, `rgb(${c.map(y => Math.min(255, 255 * Math.pow(Math.max(0, y) / 255, .45)) | 0)})`));
+}
+setInterval(() => { if (document.hidden || !D || !PREV) return; for (const x of SE_VEN) x.isConnected ? colorea(x) : (SE_VEN.delete(x), MIRA.unobserve(x)); }, QUIETO_PAGINA ? 4000 : 320);
+$('panel').addEventListener('click', e => {
+  const c = e.target.closest('.esc'), p = e.target.closest('#pulso button');
+  if (c) { if (c.dataset.k.startsWith('mia:')) return usar(MIAS[+c.dataset.k.slice(4)]); return prender(c.dataset.k); }
+  if (p) { S.pulso = +p.dataset.v; Motor.pulso(S.pulso); return pintaTab(); }
+  const v = e.target.closest('.vermas'), s = e.target.closest('#estudio [data-e] button');
+  if (v) { const g = v.dataset.g, y = scrollY; ABRE[g] = (ABRE[g] || (familia(g).nuevas.length ? 0 : 8)) + 16; pintaTab(); scrollTo(0, y); return; }
+  if (s) { EST[s.parentNode.dataset.e === 'luz' ? 0 : 1] = s.dataset.v; s.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === s)); return estudiar(); }
+  if (e.target.closest('#bEst')) return estudiar();
+  if (e.target.closest('#bDesp')) { const no = $('bDesp').getAttribute('aria-checked') === 'true'; S.agenda = { despertar: no ? null : $('hDesp').value }; Motor.despertar(S.agenda.despertar); $('bDesp').setAttribute('aria-checked', !no); }
+});
+$('panel').addEventListener('change', e => { if (e.target.id === 'hDesp' && e.target.value && $('bDesp').getAttribute('aria-checked') === 'true') { S.agenda = { despertar: e.target.value }; Motor.despertar(e.target.value); } });
+function pintaOigo() {
+  const x = $('oigo'); if (!x) return; const e = S.actual && D.efectos[S.actual], d = S.dj;
+  x.textContent = !e || !e[5] ? 'Al tocar un DJ se prende el micrófono. El sonido no se graba ni sale de aquí.' : S.mic ? S.mic : !d ? 'Preparando el micrófono.' : d.animo === 'silencio' ? 'Estoy escuchando. Pon música cuando quieras.' : d.a_tiempo ? `Voy con tu canción a ${d.bpm} golpes por minuto${d.elige ? `. Elegí el estilo de DJ ${d.elige}` : ''}.` : 'Estoy buscando el ritmo.';
+}
+
+// ======================= Pídele algo a tu pieza =======================
+const RELLENO = new Set('algo quiero pon ponme poner pone dame para una uno con las los del que luz luces como mas muy por favor pieza haz hazme quisiera tipo modo ambiente efecto color colores'.split(' '));
+const raiz = p => p.length > 4 ? p.replace(/(es|s)$/, '') : p;
+function buscaEscena(txt) {
+  const ps = plano(txt).split(/[^a-z0-9]+/).filter(p => p.length > 2 && !RELLENO.has(p)).map(raiz); let mejor = [0, null];
+  if (!ps.length) return null;
+  for (const [k, w] of Object.entries(D.palabras)) {
+    const n = plano(D.efectos[k][0]).split(/[^a-z0-9]+/).map(raiz), l = w.split(' ').map(raiz), d = plano(D.efectos[k][3]).split(/[^a-z0-9]+/).map(raiz);
+    let pts = ps.reduce((t, p, i) => t + (n.includes(p) ? 5 : l.includes(p) ? 4 - Math.min(2, l.indexOf(p) * .15) : d.includes(p) ? 1 : 0) * (1 - i * .04), 0) + Math.random() * .01;
+    if (D.coleccion['Música'].includes(k) && !/dj|music|cancion|escuch/.test(plano(txt))) pts -= 1.2;      // el micrófono solo si va en serio
+    if (n.length === ps.length && ps.every(p => n.includes(p))) pts += 2;      // pidió justo esa
+    if (pts > mejor[0] && pts >= 1.5) mejor = [pts, k];
+  }
+  return mejor[1];
+}
+function pedir(txt) {
+  if (/estudi|tarea|concentr/.test(plano(txt))) { const t = plano(txt), c = ['azul', 'verde', 'violeta', 'ambar', 'rosado', 'blanco'].find(x => t.includes(x)) || (/morad/.test(t) ? 'violeta' : EST[1]); EST = [/poca|baja|suave|tenue|poquita/.test(t) ? 'poca' : /harta|alta|fuerte|mucha|full/.test(t) ? 'harta' : 'media', c]; estudiar(); $('respuesta').textContent = 'Listo: ' + D.efectos['est_' + EST.join('_')][3].toLowerCase() + '.'; return TAB === 'Mi día' && pintaTab(); }
+  const t = plano(txt).trim(), dice = x => { $('respuesta').textContent = x; }, dos = (t.match(/\b(\d{1,3})\s*(%|por ?ciento)/) || [])[1]; if (!t) return;
+  const brillo = v => { S.brillo = Math.max(3, Math.min(100, v)); tocado = Date.now(); pintaBrillo(); Motor.ajustar('brillo', S.brillo); dice(`Listo. La intensidad quedó en ${S.brillo} %.`); };
+  if (/\b(apaga|apagar|apagate|apaguen)/.test(t)) { apagar(); return dice('Listo, todo apagado.'); }
+  if (dos) return brillo(+dos);
+  if (/al maximo|a tope|a full/.test(t)) return brillo(100);
+  if (/\b(sube|subele|mas fuerte|mas luz|mas intens)/.test(t)) return brillo(S.brillo + 25);
+  if (/\b(baja|bajale|mas suave|menos luz|mas baj)/.test(t)) return brillo(S.brillo - 25);
+  if (/mas (lent|rapid)/.test(t) && S.actual) { const v = Math.max(20, Math.min(300, Math.round(S.velocidad * (/lent/.test(t) ? .6 : 1.6)))); S.velocidad = v; tocado = Date.now(); Motor.ajustar('velocidad', v); return dice(/lent/.test(t) ? 'Listo, más lento.' : 'Listo, más rápido.'); }
+  if (/sorprende|otra cosa|^otra|cambia|lo que quieras/.test(t)) { const k = uno(D.coleccion.Ambientes.filter(x => x !== S.actual)); prender(k); return dice(`Te puse ${D.efectos[k][0]}.`); }
+  const k = buscaEscena(txt), ps = t.split(/[^a-z0-9]+/).map(raiz), tonos = SABE.slice(0, 14).filter(x => ps.some(p => [...x[0]].some(w => raiz(w) === p))), cols = [...new Set(tonos.flatMap(x => tonos.length > 1 ? x[1].slice(0, 2) : x[1]))].slice(0, 5).map(h => FOCO(h));
+  const pide = cols.length && (!k || !tonos.some(x => ps.some(p => D.palabras[k].split(' ').map(raiz).includes(p) && [...x[0]].some(w => raiz(w) === p))));
+  const nom = txt.trim()[0].toUpperCase() + txt.trim().slice(1, 28);
+  if (k && pide && D.efectos[k][2] === 'Ambientes') { usar({ nombre: nom, cols, mov: '=' + k }); return dice(`${D.efectos[k][0]}, con los colores que pediste. Toca la estrella para guardarla.`); }
+  if (k && !(pide && !D.coleccion.Ambientes.includes(k))) { prender(k); return dice(`Listo: ${D.efectos[k][0]}.`); }
+  if (cols.length) { usar({ nombre: nom, cols, mov: '=' + uno(['ob_orquidea', 'ob_whisky', 'ob_bora', 'ob_amatista', 'ob_aurora']) }); return dice('La armé con esos colores. Toca la estrella para guardarla.'); }
+  const viejas = ps.filter(p => p.length > 2 && !RELLENO.has(p)), ks = viejas.length ? Object.keys(D.efectos).filter(x => { const e = D.efectos[x], y = plano(e[0] + ' ' + e[3]); return e[2] !== 'Creado por ti' && !NO_VAN.test(e[0]) && viejas.every(p => y.includes(p)); }) : [];
+  if (ks.length) { const x = uno(ks.slice(0, 12)); prender(x); return dice(`Encontré ${D.efectos[x][0].split(' · ')[0]}.`); }
+  const x = entender(txt); if (x.pal.length) { usar({ nombre: nom, cols: x.pal.map(FOCO), mov: '=ob_orquidea' }); return dice('La armé con colores de eso. Toca la estrella para guardarla.'); }
+  dice(`No conozco «${txt.trim().slice(0, 40)}». Prueba con un lugar, un color o un momento del día.`);
+}
+$('fPide').onsubmit = e => { e.preventDefault(); pedir($('pide').value); $('pide').value = ''; $('pide').blur(); };
+
+function prender(k) { tocado = 0; PINT = null; Motor.prender(k); const f = frase(k); if (f) { hablar(f); $('respuesta').textContent = f; } else $('respuesta').textContent = ''; }
+function usar(g) { INV = g; guardar('invento', g); tocado = 0; PINT = null; Motor.mio(g.cols.map(c => c.map(Math.round)), g.mov); }
+function apagar() { PINT = null; Motor.parar(); }
+$('cielo').onclick = () => S.actual === 'cielo' ? apagar() : prender('cielo');
+
+// ======================= Los seis focos =======================
+let vistos = Array(6).fill([0, 0, 0]);
+function cuadro() {
+  if (!D || document.hidden) return;
+  const v = Motor.vivo && Motor.vivo(), sube = 100 / Math.max(3, S.brillo);
+  vistos = !S.actual ? APAGADOS : v ? [0, 1, 2, 3, 4, 5].map(i => [0, 1, 2].map(j => v[i * 3 + j] * sube)) : S.actual === 'pintar' && PINT ? PINT : S.actual === 'mi_efecto' && INV ? [0, 1, 2, 3, 4, 5].map(i => INV.cols[i % INV.cols.length]) : D.efectos[S.actual] ? focosDe(S.actual, performance.now() / 1000) : APAGADOS;
+  const v3 = vistos.filter(c => Math.max(...c) > 14); $('punto').style.background = v3.length ? colores3(v3) : '#ffffff40';
+}
+setInterval(cuadro, 120);
+// ======================= Lo que cuenta el motor =======================
+function onEstado(n) {
+  if (!D) return;
+  if (Date.now() - tocado < 1500) { n.brillo = S.brillo; n.velocidad = S.velocidad; }
+  const antes = onEstado.k, antesNom = onEstado.nom; S = { ...S, ...n }; onEstado.k = S.actual;
+  if (n.nombre && !NOMBRE_YO && guardado('nombre', null) === null) { NOMBRE_YO = n.nombre; guardar('nombre', NOMBRE_YO); pintaHora(); }
+  const e = S.actual && D.efectos[S.actual], nom = !e ? 'Todo apagado' : S.actual === 'mi_efecto' ? (INV ? INV.nombre : 'Tu escena') : S.actual === 'pintar' ? 'Tus colores' : e[0].split(' · ')[0];
+  if (S.actual && S.actual !== 'pintar' && S.actual !== 'mi_efecto') { ULTIMA = S.actual; guardar('ultima', ULTIMA); }
+  $('ahora').textContent = nom; onEstado.nom = nom;
+  $('sub').textContent = S.temp > 0 ? `Se apaga en ${Math.ceil(S.temp / 60)} min` : S.auto ? `Cambia sola cada ${S.auto.cada} min` : !e ? 'Toca una escena para partir' : S.actual === 'cielo' ? nombreCielo() : S.actual === 'mi_efecto' ? 'Creada por ti' : e[3].split(/[.;]/)[0];
+  if (antes !== S.actual || antesNom !== nom) { document.querySelectorAll('#panel .esc').forEach(x => { const k = x.dataset.k, si = k.startsWith('mia:') ? S.actual === 'mi_efecto' && INV && (MIAS[+k.slice(4)] || {}).nombre === INV.nombre : k === S.actual; x.classList.toggle('on', si); x.setAttribute('aria-pressed', si); }); pintaHora(); Fondo.pensar(); const be = $('bEst'); if (be) be.textContent = /^est_/.test(S.actual || '') ? 'Estudiando' : 'Prender para estudiar'; }
+  $('cielo').setAttribute('aria-pressed', S.actual === 'cielo');
+  $('energia').setAttribute('aria-pressed', !!S.actual); $('energia').setAttribute('aria-label', S.actual ? 'Apagar todo' : 'Prender');
+  const ed = e && e[2] !== 'Creado por ti' && S.actual !== 'cielo' && S.actual !== 'pintar' && e[2] !== 'Mi día', mia = S.actual === 'mi_efecto' && INV; $('fav').hidden = !ed && !mia; $('fav').setAttribute('aria-pressed', mia ? MIAS.some(x => x.nombre === INV.nombre) : FAV.includes(S.actual));
+  const l = +S.luz || 0; $('bLuz').setAttribute('aria-pressed', l > 0); $('bLuz').textContent = ['Más luz', 'Más luz 1', 'Más luz 2'][l];
+  if (antes !== S.actual && TAB === 'Música' && $('pulso') && n.pulso) $('pulso').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === S.pulso)); pintaOigo();
+  pintaBrillo(); if (HOJA === 'ajustes' && Date.now() - tocado > 1500 && antes !== S.actual) hojaAjustes();
+}
+function pintaBrillo() { const b = $('brillo'); if (+b.value !== S.brillo) b.value = S.brillo; b.style.setProperty('--p', S.brillo + '%'); $('vb').textContent = S.brillo + ' %'; }
+$('brillo').oninput = () => { tocado = Date.now(); S.brillo = +$('brillo').value; pintaBrillo(); Motor.ajustar('brillo', S.brillo); };
+$('energia').onclick = () => S.actual ? apagar() : prender(D.efectos[ULTIMA] ? ULTIMA : 'cielo');
+$('bLuz').onclick = () => { S.luz = ((+S.luz || 0) + 1) % 3; Motor.luz(S.luz); onEstado({}); };
+$('fav').onclick = () => { const k = S.actual; if (k === 'mi_efecto') { const g = INV; MIAS = MIAS.some(x => x.nombre === g.nombre) ? MIAS.filter(x => x.nombre !== g.nombre) : [g, ...MIAS].slice(0, 60); guardar('inventos', MIAS); onEstado({}); return pintaTab(); } FAV = FAV.includes(k) ? FAV.filter(x => x !== k) : [k, ...FAV]; guardar('fav', FAV); onEstado({}); pintaTab(); };
+
+// ======================= Las hojas que suben desde abajo =======================
+let alCerrar = null;
+function abrir(nombre, titulo, html) {
+  HOJA = nombre; $('hTit').textContent = titulo; $('hCuerpo').innerHTML = html; if ($('hoja').hidden) { $('hoja').hidden = false; alCerrar = document.activeElement; $('hListo').focus({ preventScroll: true }); document.body.classList.add('con-hoja'); }
+}
+function cerrar() { if ($('hoja').hidden) return; $('hoja').hidden = true; HOJA = null; document.body.classList.remove('con-hoja'); if (alCerrar && alCerrar.isConnected) alCerrar.focus({ preventScroll: true }); }
+$('hListo').onclick = cerrar; $('hoja').onclick = e => { if (e.target.id === 'hoja') cerrar(); }; document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrar(); });
+const TINTAS = ['ff0000', 'ff3c00', 'ff7800', 'ffaa00', 'ffe000', '9dff00', '00ff3c', '00ffa0', '00e6ff', '0096ff', '0028ff', '5a00ff', '9600ff', 'd200ff', 'ff00b4', 'ff0064'], BLANCAS = [['ff9357', 'Vela'], ['ffc489', 'Cálida'], ['ffd1a3', 'Suave'], ['ffece0', 'De día']];
+const NOMBRE = ['Rojo', 'Bermellón', 'Naranjo', 'Ámbar', 'Amarillo', 'Lima', 'Verde', 'Menta', 'Celeste', 'Azul cielo', 'Azul', 'Añil', 'Violeta', 'Púrpura', 'Fucsia', 'Frambuesa'];
+function hojaAjustes() {
+  const e = S.actual && D.efectos[S.actual], vel = e && !e[9] && !['pintar', 'cielo'].includes(S.actual), seg = (d, v, l) => `<div class="seg" data-d="${d}">${l.map(([x, t]) => `<button data-v="${x}" aria-pressed="${String(x) === String(v)}">${t}</button>`).join('')}</div>`;
+  abrir('ajustes', 'Ajustes', (vel ? `<h3>Velocidad del efecto</h3>${seg('vel', S.quieto ? 0 : S.velocidad, [[0, 'Quieto'], [40, 'Muy lento'], [70, 'Lento'], [100, 'Normal'], [180, 'Rápido']])}` : '') +
+    `<h3>Luz blanca extra</h3><p>El blanco es lo que más alumbra. Pone focos en blanco y deja el color en los demás.</p>${seg('luz', +S.luz || 0, [[0, 'Solo color'], [1, '2 focos'], [2, '4 focos']])}` +
+    `<h3>Apagar sola</h3>${seg('temp', S.temp > 0 ? 'x' : 0, [[0, 'Nunca'], [15, '15 min'], [30, '30 min'], [60, '1 hora'], [120, '2 horas']])}` +
+    `<h3>Cambiar de escena sola</h3>${seg('auto', S.auto ? S.auto.cada : 0, [[0, 'No'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [30, '30 min']])}` +
+    `<h3>Que me salude por mi nombre</h3><div class="campo"><input id="yo" type="text" maxlength="20" autocomplete="off" aria-label="Tu nombre" value="${esc(NOMBRE_YO)}"></div><h3>Voz en los saludos</h3>${seg('voz', guardado('voz', true) ? 1 : 0, [[1, 'Con voz'], [0, 'Solo en pantalla']])}` +
+    `<h3>Fondo de la pantalla</h3><div class="fondos">${[['', 'Sigue a la luz'], ...Object.entries(TOMAS).map(([k, v]) => [k, v[0]])].map(([k, t]) => `<button data-f="${k}" aria-pressed="${k === Fondo.elegido}">${t}</button>`).join('')}</div>` +
+    (Motor.oreja ? `<h3>Micrófono para la música</h3>${seg('mic', S.oreja, [['mac', 'Mac'], ['iphone', 'iPhone']])}` : ''));
+  $('yo').oninput = () => { NOMBRE_YO = $('yo').value.trim(); guardar('nombre', NOMBRE_YO); pintaHora(); };
+  $('hCuerpo').onclick = ev => {
+    const b = ev.target.closest('button'); if (!b) return; if (b.dataset.f !== undefined) Fondo.elegir(b.dataset.f);
+    else {
+      const d = b.parentElement.dataset.d, v = b.dataset.v;
+      if (d === 'vel') { tocado = Date.now(); if (v === '0') { S.quieto = true; Motor.quieto(true); } else { if (S.quieto) Motor.quieto(false); S.quieto = false; S.velocidad = +v; Motor.ajustar('velocidad', +v); } }
+      else if (d === 'luz') { S.luz = +v; Motor.luz(+v); } else if (d === 'temp') { S.temp = +v * 60; Motor.temporizador(+v); } else if (d === 'voz') { guardar('voz', v === '1'); if (v === '1') hablar(saludar()); } else if (d === 'mic') { S.oreja = v; Motor.oreja(v); }
+      else if (d === 'auto') { S.auto = +v ? { tipo: 'nueva', cada: +v } : null; Motor.aleatorio(+v ? 'nueva' : null, +v); }
+    }
+    const y = $('hCuerpo').scrollTop; b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); $('hCuerpo').scrollTop = y;
+  };
+}
+
+// ======================= A mi gusto: tocas un foco, tocas un color, listo =======================
+const MOVS = [['Quieta', ''], ...[['Respira', 'whisky'], ['Olas', 'surf'], ['Seda', 'orquidea'], ['Agua', 'bora'], ['Atardecer', 'mar'], ['Aurora', 'aurora'], ['Fuego', 'fogata'], ['Giro', 'amatista'], ['Dos lados', 'duelo'], ['Tormenta', 'electrica'], ['Lluvia', 'lluvia']].map(([t, k]) => [t, '=ob_' + k])];
+const COMBOS = ['ff7a1a ff2d55 8a2be2', 'ff1a1a 1a3cff', 'ff2d9b 7a2bff 1a6bff', '17d9a0 12b5ff 1a4bff', 'ffb02e ff5a1f ff1a1a', '2bd94f 12c9a0 ffb02e', 'ff2d9b 19c9ff', 'ffb02e ff7a1a 19d3c5'].map(x => x.split(' '));
+let G = { c: Array(6).fill('ff7a1a'), f: Array(6).fill(1), sel: -1, mov: '', nombre: '', dice: '' }, tGusto = 0;
+const aFoco = (h, f) => (BLANCAS.some(b => b[0] === h) ? deHex(h) : FOCO(h)).map(v => Math.round(v * f * f));
+const enPantalla = (h, f) => `rgb(${deHex(h).map(v => Math.round(28 + (v - 28) * (.25 + .75 * f)))})`;
+function hacerGusto() {
+  return `<div class="gusto"><div class="caja"><div class="fila"><h2>Tu pieza</h2><button class="pastilla" id="gTodas">Las seis</button></div><div class="plano"><span>Fondo</span>${[2, 3, 1, 4, 0, 5].map(i => `<button data-n="${i}" aria-label="${LUGARES[i]}"><i></i></button>`).join('')}<span>Puerta</span></div></div>
+    <div class="caja"><div class="rueda" id="rueda" role="slider" tabindex="0" aria-label="Color" aria-valuemin="0" aria-valuemax="360" aria-valuenow="0"><i></i></div><div class="blancas">${BLANCAS.map(([c, t]) => `<button data-t="${c}"><i style="background:#${c}"></i>${t}</button>`).join('')}</div>
+    <label class="cuanta">Cuánta luz<input type="range" id="gF" min="0" max="100"></label></div></div>
+    <h2>Combinaciones</h2><div class="combos">${COMBOS.map((c, i) => `<button data-c="${i}" aria-label="Combinación ${i + 1}" style="background:linear-gradient(135deg,${c.map(x => '#' + x).join(',')})"></button>`).join('')}<label class="foto">Desde una foto<input id="foto" type="file" accept="image/*"></label></div><p class="nada" role="status">${G.dice}</p>
+    <h2>Movimiento</h2><div class="fondos" id="gMov">${MOVS.map(([t, m]) => `<button data-m="${m}" aria-pressed="${m === G.mov}">${t}</button>`).join('')}</div>
+    <h2><label for="nom">Guardarla</label></h2><div class="campo"><input id="nom" type="text" maxlength="28" autocomplete="off" placeholder="Ponle un nombre" value="${esc(G.nombre)}"><button id="gGuarda">Guardar</button></div>`;
+}
+function verGusto() {
+  if (!$('rueda')) return; const s = G.sel, j = s < 0 ? 0 : s;
+  document.querySelectorAll('.plano button').forEach(b => { const i = +b.dataset.n; b.style.setProperty('--l', G.f[i] < .04 ? '#2b3237' : enPantalla(G.c[i], G.f[i])); b.setAttribute('aria-pressed', s < 0 || s === i); });
+  $('gTodas').setAttribute('aria-pressed', s < 0); $('gF').value = Math.round(G.f[j] * 100); $('gF').style.setProperty('--p', G.f[j] * 100 + '%');
+  const [r, g, b] = deHex(G.c[j]).map(v => v / 255), M = Math.max(r, g, b), d = M - Math.min(r, g, b), h = !d ? 0 : (M === r ? (g - b) / d + 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4) % 6 / 6, a = h * 2 * Math.PI, q = (M ? d / M : 0) * 44, p = $('rueda').firstElementChild;
+  p.style.left = 50 + q * Math.sin(a) + '%'; p.style.top = 50 - q * Math.cos(a) + '%'; p.style.background = '#' + G.c[j]; $('rueda').setAttribute('aria-valuenow', Math.round(h * 360));
+  document.querySelectorAll('.blancas button').forEach(x => x.setAttribute('aria-pressed', x.dataset.t === G.c[j]));
+}
+function mandaGusto() {
+  verGusto(); const cols = G.c.map((h, i) => aFoco(h, G.f[i]));
+  if (!G.mov) { PINT = cols; S.actual = 'pintar'; return Motor.pintar(cols); }
+  clearTimeout(tGusto); tGusto = setTimeout(() => usar({ nombre: G.nombre || 'A mi gusto', cols: [...new Set(G.c.filter((h, i) => G.f[i] > .04))].map(h => aFoco(h, 1)), mov: G.mov }), 180);
+}
+function ponGusto(k, v) { if (G.sel < 0) G[k] = G[k].map(() => v); else G[k][G.sel] = v; if (k === 'c') { const i = G.sel; if (i < 0) G.f = G.f.map(x => x < .04 ? 1 : x); else if (G.f[i] < .04) G.f[i] = 1; } mandaGusto(); }
+function armarGusto() {
+  const R = $('rueda'), toma = e => { const b = R.getBoundingClientRect(), x = e.clientX - b.left - b.width / 2, y = e.clientY - b.top - b.height / 2, s = Math.min(1, Math.hypot(x, y) / (b.width * .44)); ponGusto('c', aHex(tono((Math.atan2(x, -y) / 2 / Math.PI + 1) % 1, s < .12 ? 0 : s, 1))); };
+  R.onpointerdown = e => { e.preventDefault(); R.setPointerCapture(e.pointerId); R.onpointermove = toma; toma(e); }; R.onpointerup = R.onpointercancel = () => { R.onpointermove = null; };
+  R.onkeydown = e => { const d = { ArrowRight: 10, ArrowUp: 10, ArrowLeft: -10, ArrowDown: -10 }[e.key]; if (d) { e.preventDefault(); ponGusto('c', aHex(tono(((+R.getAttribute('aria-valuenow') + d + 360) % 360) / 360, 1, 1))); } };
+  $('gF').oninput = () => ponGusto('f', +$('gF').value / 100);
+  $('nom').oninput = () => { G.nombre = $('nom').value.trim(); };
+  $('foto').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const c = await coloresDeFoto(f); G.c = G.c.map((_, i) => c[[0, 1, 2, 2, 1, 0][i] % c.length]); G.f = G.f.map(() => 1); G.sel = -1; G.dice = 'Listo, esos son los colores de tu foto.'; mandaGusto(); } catch (x) { G.dice = 'No pude abrir esa foto. Prueba con otra.'; } pintaTab(); };
+  $('gGuarda').onclick = () => {
+    const g = { nombre: G.nombre || 'Mi luz ' + (MIAS.length + 1), cols: G.mov ? [...new Set(G.c)].map(h => aFoco(h, 1)) : G.c.map((h, i) => aFoco(h, G.f[i])), mov: G.mov || 'Fijo' };
+    MIAS = [g, ...MIAS.filter(x => x.nombre !== g.nombre)].slice(0, 60); guardar('inventos', MIAS); usar(g); G.nombre = ''; TAB = 'Ambientes'; pintaTab(); $('tabs').scrollIntoView({ behavior: 'smooth' }); $('respuesta').textContent = `Guardé «${g.nombre}» en Tuyas.`;
+  };
+  verGusto();
+}
+$('panel').addEventListener('click', e => {
+  if (TAB !== 'A mi gusto') return; const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.n !== undefined) { G.sel = +b.dataset.n; verGusto(); } else if (b.id === 'gTodas') { G.sel = -1; verGusto(); }
+  else if (b.dataset.t) ponGusto('c', b.dataset.t);
+  else if (b.dataset.c) { const c = COMBOS[+b.dataset.c], l = c.length === 2 ? [0, 0, 0, 1, 1, 1] : [0, 1, 2, 2, 1, 0]; G.c = l.map(j => c[j]); G.f = G.f.map(() => 1); G.sel = -1; mandaGusto(); }
+  else if (b.dataset.m !== undefined) { G.mov = b.dataset.m; $('gMov').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); mandaGusto(); }
+});
+async function coloresDeFoto(f) {          // los colores más vivos de la foto.  La foto no sale de este aparato
+  const im = await createImageBitmap(f), c = document.createElement('canvas'); c.width = c.height = 48; const x = c.getContext('2d'); x.drawImage(im, 0, 0, 48, 48);
+  const p = x.getImageData(0, 0, 48, 48).data, cajas = {};
+  for (let i = 0; i < p.length; i += 4) { const q = [p[i], p[i + 1], p[i + 2]], M = Math.max(...q), d = M - Math.min(...q); if (M < 40) continue; const h = M === d + 0 && !d ? 0 : (M === q[0] ? (q[1] - q[2]) / (d || 1) + 6 : M === q[1] ? (q[2] - q[0]) / (d || 1) + 2 : (q[0] - q[1]) / (d || 1) + 4) % 6, k = d / M < .15 ? 'b' : Math.round(h * 3) % 18, w = .15 + (d / M) ** 2; const a = cajas[k] = cajas[k] || [0, 0, 0, 0]; q.forEach((v, j) => { a[j] += v * w; }); a[3] += w; }
+  return Object.values(cajas).sort((a, b) => b[3] - a[3]).slice(0, 4).map(a => { const c = a.slice(0, 3).map(v => v / a[3]), m = Math.max(...c), n = Math.min(...c); return aHex(c.map(v => m - n < m * .15 ? 255 * v / m : 255 * (v - n * .7) / (m - n * .7))); });
+}
+$('bAjustes').onclick = hojaAjustes;
+// borrar una escena propia: mantener apretado
+let tMant; const miaDe = e => { const c = e.target.closest('[data-k^="mia:"]'); return c && +c.dataset.k.slice(4); };
+$('panel').addEventListener('pointerdown', e => { const i = miaDe(e); if (i !== null) tMant = setTimeout(() => hojaMia(i), 600); });
+for (const x of ['pointerup', 'pointerleave', 'pointercancel', 'pointermove']) $('panel').addEventListener(x, e => { if (x !== 'pointermove' || Math.abs(e.movementY) > 2) clearTimeout(tMant); });
+$('panel').addEventListener('contextmenu', e => { const i = miaDe(e); if (i !== null) { e.preventDefault(); hojaMia(i); } });
+function hojaMia(i) { const g = MIAS[i]; if (!g) return; abrir('mia', g.nombre, '<div class="pares"><button data-a="usar">Prender</button><button data-a="borrar">Eliminar escena</button></div>'); $('hCuerpo').onclick = e => { const a = (e.target.closest('button') || { dataset: {} }).dataset.a; if (a === 'usar') usar(g); else if (a === 'borrar') { MIAS = MIAS.filter(x => x !== g); guardar('inventos', MIAS); pintaTab(); } else return; cerrar(); }; }
 
 async function arrancar() {
   try { D = await (await fetch('datos.json?v=' + VERSION)).json(); }
   catch (e) { $('aviso').hidden = false; $('aviso').textContent = 'No se pudieron cargar los efectos. Recarga la página.'; return; }
-  if (![...D.categorias.map(c => c[0]), 'Favoritos', 'Crear'].includes(TAB)) TAB = 'Fijas';
   ESCONDIDOS = new Set(D.ocultos);
-  pintaPestanas(); pintaLista(); pintaCrear(); pintaBarras(); cargarPrevias();
-  document.querySelector('#pestanas [aria-current=true]').scrollIntoView({ inline: 'center', block: 'nearest' });
-  Motor.iniciar();
+
+  pintaHora(); bienvenida(); pintaBrillo(); pintaTab(); cargarPrevias().then(pintaTab); Motor.iniciar();
 }

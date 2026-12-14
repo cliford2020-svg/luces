@@ -2358,7 +2358,7 @@ def estado_dj():
     r, g, b = hsv(VIBRA["tono"], VIBRA["sat"], 1)
     return {"animo": DJ["animo"], "estilo": est, "bpm": o.bpm(), "volumen": round(o.largo, 2),
             "vibra": VIBRA["nombre"], "color": "#%02x%02x%02x" % (r, g, b),
-            "a_tiempo": o.confianza > 0.35, "modo": round(o.modo, 2), **(MAESTRO.estado() if ESTADO["modo"] in ("dj", None) else {})}
+            "a_tiempo": o.confianza > 0.35, "elige": DJS[DJ_AUTO.cual][0] if ESTADO["modo"] in ("djx_auto", None) and DJ_AUTO.cual else "", "modo": round(o.modo, 2), **(MAESTRO.estado() if ESTADO["modo"] in ("dj", None) else {})}
 
 
 # ---------- más efectos con la música (riel del 1 al 6) ----------
@@ -4728,11 +4728,25 @@ mandarina:ff6820 durazno:ffac80 salmón:ff8c78 coral:ff6858 ladrillo:d84c30 terr
 frambuesa:f03070 fucsia:ff2890 rosa:ff80a8 rosado:ff9cc0 palo-rosa:f0a0a8 chicle:ff60b8 magenta:e030c0 orquídea:c858d8 lila:c4a0ff lavanda:a888ff violeta:8040f0 morado:6c30d8
 uva:5c20a8 berenjena:481880 índigo:3c30c8 azul:2050f0 marino:1c34a8 medianoche:182890 cobalto:1c50e0 celeste:58b8f8 cielo:88d0ff hielo:d0ecff acero:5078c8 petróleo:107890
 turquesa:20d0c8 calipso:20b8d8 agua:70e0e0 menta:70e8b8 verde:30c868 esmeralda:18a878 musgo:589840 oliva:98a030 lima:a8e838 limón:ffe040 amarillo:ffd028 pera:d0e060 jade:28c098
-luna:b8d0ff brasa:c83820 arena:ffcc90 nada:000001""".split())
+luna:b8d0ff brasa:c83820 arena:ffcc90 cobre:e0702c sangre:b01020 eléctrico:2878ff ácido:b8ff20 ultra:5030ff tabaco:b86830 bosque:18803c whisky:f08828 nada:000001""".split())
 
 
-def _tinte(t):
+TINTES_VIVOS = {"petróleo": "00c8b0", "acero": "5068ff", "tabaco": "ff6a10", "cobre": "ff3c18", "whisky": "ffa010", "ámbar": "ffb800", "bosque": "00d040", "marino": "1828ff",
+                "cobalto": "0060ff", "oliva": "a0e000", "musgo": "50e000", "brasa": "ff1c10", "sangre": "ff0028", "vino": "e00070", "uva": "7000ff", "arena": "ffc060", "ladrillo": "ff3820",
+                "esmeralda": "00ff90", "turquesa": "00ffe0", "jade": "00ffa0"}
+
+
+def _avivar(c):                        # le quita el blanco a los colores deslavados; los blancos de verdad se quedan
+    m, n = max(c), min(c)
+    if m <= 1 or n / m > .5:
+        return c
+    return tuple(round((v - .8 * n) * m / (m - .8 * n)) for v in c)
+
+
+def _tinte(t, vivo=False):
     n, _, f = t.partition("*")
+    if vivo and n in TINTES_VIVOS:
+        return TINTES_VIVOS[n] + ("*" + f if f else "")
     return TINTES[n] + ("*0" if n == "nada" else "*" + f if f else "")
 
 
@@ -6309,7 +6323,7 @@ _DICE = {   # movimiento: (función, qué se ve)
     "luna": (es_luna, "{A} de un lado y {b} del otro, con el borde que se mueve"), "nube": (es_nube, "Nubes {a}, {b} y {c} que se deshacen"),
     "vals": (es_vals, "{B} y {c} giran por la pieza sin soltarse"), "velas": (es_velas, "Una vela a cada lado, y el resto {b} en penumbra"),
     "susurro": (es_susurro, "Una luz {c} camina bajito entre {a} y {b}"), "latido": (es_latido, "Pum-pum en {b} y {c}, muy suave"),
-    "copa": (es_copa, "{A} y {b} dan vueltas en la copa, con reflejo {c}"), "brasas": (es_brasas, "Brasas {a} que se avivan en {b} y {c}"),
+    "copa": (es_copa, "{A} y {b} dan vueltas en la copa, con reflejo {c}"), "brasas": (es_brasas, "Brasas en {a} que se avivan en {b} y {c}"),
     "terciopelo": (es_terciopelo, "Un pliegue {b} recorre la pieza, con borde {c}"), "guirnalda": (es_guirnalda, "Luces {a} que titilan, y a ratos pasa otro color"),
     "azotea": (es_azotea, "Cielo {a} y {b}, con ventanas que se prenden"), "hamaca": (es_hamaca, "Vaivén lento entre {a} y {b}"),
     "medusas": (es_medusas, "Dos medusas, {c} y {d}, se abren y se cierran"), "palmeras": (es_palmeras, "Luz {c} y {d} entre hojas que se mecen"),
@@ -6334,12 +6348,16 @@ class _Variante(_Escena):              # el mismo movimiento, en otro sentido y 
         super().__init__(mov, pal)
         self.vel, self.des = (1, .82, 1.2, .68, 1.34, .9, 1.1, .75, 1.27)[n % 9], n * 37.3
         self.viva = .85 * min([math.hypot(a, b) / L for L, a, b in self.pal if L > .02] or [0])
+        self.iris = 0.0
         self.orden = [5, 4, 3, 2, 1, 0] if n % 2 else [0, 1, 2, 3, 4, 5]
         if revez and n % 4 > 1:
             self.orden = [(2, 1, 0, 5, 4, 3)[k] for k in self.orden]
 
     def __call__(self, i, t):
         L, a, b = self.mov(self.c, self.orden[k_(i)], max(0.0, t) * self.vel + self.des)
+        if self.iris:                                                  # el tono viaja un poco por la pieza: nunca se ve plano
+            g = self.iris * (math.sin(t / 5.3 + k_(i) * 1.15 + self.des) + .5 * math.sin(t / 2.9 - k_(i) * .7))
+            a, b = a * math.cos(g) - b * math.sin(g), a * math.sin(g) + b * math.cos(g)
         viveza = math.hypot(a, b) / L if L > .02 else 1                # dos colores opuestos se mezclan en gris: se le devuelve el color
         f = min(2.6, self.viva / max(viveza, .001)) if viveza < self.viva else 1
         return _de_lab((L, a * f, b * f))
@@ -6376,8 +6394,11 @@ def _funcional(mov):
 _LUGAR = ("cerca, a la izquierda", "a la izquierda", "al fondo, a la izquierda", "al fondo, a la derecha", "a la derecha", "cerca, a la derecha")
 
 
+_DICHO = {"brasa": "rojo brasa", "palo-rosa": "palo rosa", "eléctrico": "azul eléctrico", "ácido": "verde ácido", "ultra": "ultravioleta", "bosque": "verde bosque", "sangre": "rojo sangre"}
+
+
 def _cuenta_fijo(ts):
-    n = [t.split("*")[0] for t in ts]
+    n = [_DICHO.get(t.split("*")[0], t.split("*")[0]) for t in ts]
     if len(ts) == 3:
         return f"{n[0]} cerca, {n[1]} al medio y {n[2]} al fondo" if len(set(n)) == 3 else f"{n[0]} en casi todo, con {n[2]} al fondo" if n[0] == n[1] else f"{n[0]}, con {n[1]} al medio"
     hay = [(x, _LUGAR[k]) for k, x in enumerate(n) if x != "nada"]
@@ -6389,12 +6410,1037 @@ def _cuenta_fijo(ts):
     return (", ".join(x[:-1]) + " y " + x[-1] if len(x) > 1 else x[0]) + (", el resto apagado" if len(hay) < 6 else ", cada foco con lo suyo")
 
 
+# 1000 para los dos: azules, verdes, cobres y rojos con fuerza, nada de pastel
+LISTA_DOS = """
+# Los dos | Ustedes, en colores con fuerza
+Tú a la izquierda, yo a la derecha|=|eléctrico eléctrico*.85 ultra*.8 brasa*.8 naranjo*.9 naranjo
+Azul tú, rojo yo|opuestas|eléctrico rojo violeta
+Compañeros|=|cobre petróleo eléctrico*.9
+Mi compañero de todo|abrazo|esmeralda cobre miel
+Los dos contra el mundo|=|rojo rojo*.8 nada nada eléctrico*.8 eléctrico
+Tal para cual|espejo|turquesa ultra cobre
+Espalda con espalda|dos_ritmos|cobalto brasa violeta
+Hombro con hombro|=|ámbar cobalto ámbar cobalto ámbar cobalto
+Mi lugar es contigo|fondo_respira|ámbar esmeralda petróleo
+Dos fuegos|brasas|brasa naranjo eléctrico
+Puño con puño|encuentro|rojo eléctrico blanco
+Socios en todo|=|esmeralda dorado cobalto
+El mismo equipo|=|eléctrico marfil rojo rojo marfil eléctrico
+Cómplices|susurro|ultra petróleo cobre
+Imparables|animo|rojo naranjo eléctrico
+Mi mejor amigo y mi pololo|=|turquesa turquesa*.85 cobalto cobalto*.85 cobre cobre*.9
+Nos entendemos sin hablar|dialogo|petróleo cobre miel
+Dos cabros enamorados|latido|marino eléctrico rojo
+Así, tal como somos|deriva|cobre esmeralda ultra
+Mano en la nuca|cerca_respira|cobre brasa marino
+Abrazo fuerte|abrazo|cobalto rojo violeta
+Abrazo por la espalda|=|brasa brasa*.85 cobre cobre*.85 petróleo petróleo*.85
+Tu polerón puesto|=|cobalto*.9 acero cobre
+Tu risa de fondo|puntitos|dorado turquesa marino
+Contigo hasta el final|ascenso|brasa ámbar cobalto
+Doble o nada|=|rojo nada rojo eléctrico nada eléctrico
+Los dos solos|=|nada cobre cobre nada nada nada
+La pieza es nuestra|diagonal|ultra turquesa naranjo
+Reyes de la pieza|=|dorado uva dorado*.9 uva dorado uva
+Dos leones|orbita|ámbar brasa bosque
+Dos lobos|luna|acero petróleo hielo
+Fuerza y calma|balanza|brasa petróleo miel
+Agua y fuego|dos_ritmos|eléctrico naranjo rojo
+Tierra y cielo|=|tabaco tabaco*.9 cobre*.9 celeste*.9 cobalto cobalto*.9
+Norte y sur|=|naranjo ámbar*.9 tabaco petróleo cobalto*.9 hielo*.9
+Día tuyo, noche mía|=|limón*.95 naranjo*.9 cobre*.9 ultra*.9 índigo marino
+Doce meses contigo|ronda|eléctrico turquesa cobre
+Otro año más juntos|semillas|marino cobre dorado
+Lo nuestro es en serio|=|cobalto esmeralda dorado ultra esmeralda dorado*.9
+Los mismos de siempre|tornasol|petróleo cobalto ámbar
+Te cubro la espalda|=|eléctrico nada cobre nada eléctrico*.8 cobre*.8
+Me ganaste al tiro|gota|marino ultra naranjo
+Primera vez que te vi|cometa|marino turquesa dorado
+Mensaje a las tres de la mañana|una_respira|eléctrico ultra nada
+Llave de la casa|=|dorado cobalto esmeralda
+Mochila para dos|=|oliva naranjo cobalto naranjo oliva cobalto
+Dos tazas, un velador|=|nada cobre turquesa*.8 nada nada miel*.8
+Planes para el próximo año|aurora|turquesa cobalto naranjo
+Siempre de tu lado|dialogo|eléctrico cobre blanco
+# Juegos y duelos | Para jugar los dos, uno a cada lado
+Jugador uno, jugador dos|=|eléctrico eléctrico*.9 eléctrico*.75 rojo*.75 rojo*.9 rojo
+Duelo final|opuestas|rojo eléctrico blanco
+Revancha|pingpong|eléctrico naranjo marino
+Pantalla dividida|=|verde verde*.85 verde*.7 ultra*.8 ultra*.9 ultra
+Modo cooperativo|encuentro|turquesa naranjo limón
+Partida rápida|domino|ácido eléctrico ultra
+Último round|balanza|rojo uva amarillo
+Segunda fase del jefe|terciopelo|ultra rojo ácido
+Barra de vida|ascenso|ácido limón rojo
+Zona segura|=|ácido*.9 bosque turquesa
+Entra la zona|cruce|ultra eléctrico magenta
+Botín legendario|destellos|ámbar naranjo dorado
+Botín épico|destellos|morado violeta orquídea
+Botín raro|destellos|marino eléctrico celeste
+Subiste de rango|abanico|ultra turquesa dorado
+Rango diamante|=|celeste hielo eléctrico
+Rango oro|=|dorado ámbar miel*.9
+Rango platino|=|turquesa agua hielo*.9
+Rango maestro|=|violeta rojo*.9 violeta violeta rojo*.9 violeta
+Sala arcade|neon_noche|fucsia turquesa limón
+Fichas infinitas|puntitos|amarillo rojo eléctrico
+Máquina de peleas|opuestas|naranjo eléctrico amarillo
+Hockey de mesa|pingpong|celeste rojo hielo
+Carrera de karts|cometa|verde rojo amarillo
+Nitro|cometa|marino eléctrico turquesa
+Derrape|cinta|naranjo rojo ultra
+Cancha de noche|=|blanco verde verde verde verde blanco
+Gol en el último minuto|abanico|bosque ácido blanco
+Penales|metronomo|eléctrico rojo blanco
+Modo sigilo|susurro|bosque petróleo ácido
+Visión nocturna|=|ácido*.8 bosque ácido*.7 bosque ácido*.8 bosque
+Cargar la espada|ascenso|marino turquesa ácido
+Poción de vida|burbujas|sangre rojo salmón
+Poción de maná|burbujas|ultra cobalto turquesa
+Portal azul, portal naranjo|=|eléctrico celeste*.9 eléctrico*.8 naranjo*.8 ámbar*.9 naranjo
+Calabozo|=|petróleo naranjo*.9 nada sangre petróleo*.8 nada
+Dragón dormido|brasas|sangre naranjo bosque
+Castillo en ruinas|niebla|petróleo musgo cobre
+Mapa sin explorar|deriva|bosque tabaco cobalto
+Fogata del campamento base|chimenea|naranjo rojo petróleo
+Trasnoche de consola|=|ultra turquesa*.8 ultra*.9 eléctrico*.9 turquesa*.8 ultra
+El que pierde cocina|balanza|ácido rojo amarillo
+Mejor de tres|relevo|rojo eléctrico ácido
+Dados sobre la mesa|=|rojo nada blanco rojo nada blanco
+Póker de dos|=|bosque bosque*.9 rojo rojo*.9 bosque bosque*.9
+Ajedrez de noche|persiana|marfil petróleo cobre
+Victoria para los dos|aurora|dorado ácido eléctrico
+# Carretera | Autos, motos y viajes de a dos
+Ruta 5 de noche|autos|bosque rojo ámbar
+Copiloto|=|naranjo*.9 naranjo*.7 nada cobalto*.7 cobalto*.9 eléctrico
+Tablero del auto|=|eléctrico petróleo rojo*.9
+Luces largas|faro|petróleo marino blanco
+Focos traseros|=|rojo sangre nada nada sangre rojo
+Túnel Lo Prado|pasillo|ámbar naranjo petróleo
+Túnel de neón|pasillo|eléctrico ultra turquesa
+Peaje de madrugada|=|blanco ácido*.8 naranjo*.8 marino marino ácido*.8
+Bencinera vacía|=|hielo rojo hielo*.8 marino cobalto rojo*.8
+Moto nueva|=|naranjo petróleo blanco*.8 naranjo*.9 petróleo blanco*.7
+Motor en marcha|temblor|rojo naranjo acero
+Escape al rojo|brasas|rojo naranjo cobalto
+Asfalto caliente|deriva|cobre brasa ultra
+Asfalto mojado|charcos|rojo eléctrico ámbar
+Semáforo en rojo|=|rojo rojo*.8 nada nada nada amarillo*.7
+Los tres del semáforo|una_cambia|rojo amarillo verde
+Taller mecánico|=|blanco naranjo petróleo blanco*.9 rojo*.9 petróleo
+Pintura metálica|tornasol|acero cobalto turquesa
+Rojo italiano|=|rojo rojo*.9 sangre rojo*.85 rojo rojo*.95
+Azul de rally|=|eléctrico amarillo eléctrico eléctrico amarillo eléctrico
+Verde de carrera|=|bosque bosque*.9 dorado dorado*.9 bosque bosque*.9
+Amarillo taxi|=|amarillo petróleo amarillo amarillo petróleo amarillo
+Muscle car|diagonal|rojo sangre blanco
+Convertible al atardecer|cortina|naranjo ultra ámbar
+Ventana abajo|hamaca|naranjo amarillo celeste
+Playlist para manejar|cinta|ultra fucsia turquesa
+Carretera del desierto|=|naranjo cobre tabaco tabaco cobalto ultra*.9
+Curva peligrosa|zigzag|naranjo rojo marino
+Cuesta abajo|domino|cobalto turquesa ámbar
+Mirador con el auto apagado|azotea|marino ultra ámbar
+Estacionados mirando el mar|marea|cobalto petróleo ámbar
+Sopaipillas en la ruta|=|naranjo ámbar cobre*.85 nada cobalto*.8 cobalto*.9
+Camión que pasa|autos|petróleo naranjo ámbar
+Parada en la nada|estrellas|marino ultra ámbar
+Dormir en el auto|=|nada nada petróleo cobalto*.8 nada cobre*.8
+Van camper|=|cobre ámbar esmeralda*.8 petróleo cobalto*.8 ámbar*.9
+Perdidos, pero juntos|niebla|cobalto esmeralda naranjo
+GPS en la noche|una_cambia|eléctrico ácido naranjo
+Vuelo nocturno|fugaz|marino ultra blanco
+Pista de aterrizaje|pasillo|eléctrico cobalto blanco
+Ala sobre las nubes|nube|celeste ultra durazno
+Aeropuerto a las cinco|=|hielo acero eléctrico*.9 naranjo*.8 acero hielo
+Tren bala|tren|marino eléctrico blanco
+Metro vacío|tren|petróleo rojo hielo
+Ferry de noche|bote|marino petróleo naranjo
+Bicis por la Alameda|relevo|turquesa naranjo ultra
+Patineta bajo el puente|cinta|petróleo naranjo ácido
+Kilómetro mil|=|naranjo cobalto*.9 ámbar ultra*.9 cobre petróleo
+Volver a la casa|=|marino cobalto*.8 tabaco cobre ámbar ámbar
+# Neón nuestro | Letreros, subterráneos y ciudad del futuro
+Cyber dos mil setenta y siete|neon_noche|amarillo turquesa fucsia
+Barrio bajo el neón|=|fucsia turquesa ultra ácido*.9 eléctrico rojo
+Club sin letrero|=|ultra nada rojo rojo nada ultra
+Neón de tatuador|neon_falla|rojo turquesa ámbar
+Neón de barbería|espiral|rojo blanco eléctrico
+Neón de taller|=|naranjo ácido naranjo*.9 eléctrico naranjo ácido*.9
+Androide|=|eléctrico hielo eléctrico*.8 ultra hielo*.8 ultra
+Replicante|rayos|naranjo petróleo blanco
+Lluvia sobre el cromo|charcos|turquesa fucsia naranjo
+Terminal encendida|puntitos|ácido verde petróleo
+Holograma|temblor|celeste turquesa lila
+Implante|=|rojo acero turquesa turquesa acero rojo
+Piso cuarenta y nueve|ventanas|ultra marino turquesa
+Estacionamiento subterráneo|=|ácido*.8 nada ácido*.8 nada naranjo*.8 nada
+Fuente de poder|latido|petróleo turquesa ácido
+Cable pelado|rayos|marino ultra ácido
+Láser verde|cruce|ácido esmeralda ultra
+Láser rojo|cruce|rojo sangre eléctrico
+Sensor de movimiento|faro|sangre petróleo rojo
+Callejón con vapor|niebla|turquesa rojo petróleo
+Mercado nocturno|guirnalda|naranjo turquesa rojo
+Tienda de vinilos|=|rojo ámbar turquesa turquesa*.8 ámbar rojo
+Letrero de hotel|neon_falla|rojo rojo eléctrico
+Humo y violeta|nube|violeta ultra rojo
+Pasarela elevada|cometa|ultra eléctrico ácido
+Mono carril|tren|ultra turquesa naranjo
+Dron vigilante|luna_pasa|marino petróleo rojo
+Ciudad flotante|aurora|ultra turquesa naranjo
+Servidores|destellos|marino eléctrico ácido
+Nave abandonada|neon_falla|petróleo sangre ácido
+Motor de plasma|remolino|ultra fucsia turquesa
+Reactor|fondo_respira|turquesa eléctrico hielo
+Alarma silenciosa|fondo_respira|eléctrico rojo sangre
+Modo hacker|=|ácido verde*.9 nada nada verde*.9 ácido
+Doble pantalla|=|eléctrico ultra nada nada fucsia*.9 naranjo
+Grafiti fresco|tornasol|fucsia ácido eléctrico
+Muro de parlantes|eco|ultra rojo turquesa
+Subsuelo|deriva|ultra sangre petróleo
+Turquesa contra rojo|opuestas|turquesa rojo ultra
+Ultravioleta puro|=|ultra ultra*.9 violeta violeta*.9 ultra*.9 ultra
+Azul eléctrico|=|eléctrico eléctrico*.9 cobalto cobalto*.9 eléctrico*.9 eléctrico
+Naranjo industrial|=|naranjo mandarina*.9 cobre cobre*.9 mandarina*.9 naranjo
+Rojo de alarma|=|rojo hielo*.8 rojo*.9 rojo*.9 hielo*.8 rojo
+Noche de Tokio los dos|=|rojo fucsia*.9 ultra turquesa*.9 eléctrico blanco*.8
+Amanece en la megaciudad|cielo_fuego|ultra turquesa naranjo
+# Entrenar juntos | Gimnasio, deporte y energía
+Día de pecho|=|rojo hielo*.8 naranjo rojo*.9 hielo*.7 naranjo*.9
+Día de piernas|=|eléctrico naranjo*.9 eléctrico*.9 naranjo eléctrico naranjo*.9
+Última repetición|animo|naranjo rojo amarillo
+Una más, dale|metronomo|amarillo rojo ultra
+Ayúdame con la barra|balanza|eléctrico rojo blanco
+Calentamiento|ascenso|cobalto naranjo rojo
+Récord personal|abanico|rojo dorado blanco
+Round de boxeo|opuestas|rojo eléctrico ámbar
+Guantes rojos|=|rojo nada sangre sangre nada rojo
+Esquina azul|=|eléctrico eléctrico*.8 nada nada blanco*.8 eléctrico
+Saco de boxeo|eco|rojo petróleo naranjo
+Campanazo|gota|sangre rojo amarillo
+Corazón a ciento sesenta|temblor|rojo fucsia naranjo
+Trote al amanecer|ascenso|ultra naranjo limón
+Trote bajo la lluvia|lluvia|petróleo eléctrico ácido
+Sprint|domino|ácido turquesa eléctrico
+Maratón|espiral|eléctrico ácido naranjo
+Últimos cien metros|cometa|rojo naranjo blanco
+Escalada|ascenso|tabaco naranjo turquesa
+Natación nocturna|marea|eléctrico cobalto turquesa
+Piscina olímpica|=|turquesa celeste eléctrico eléctrico celeste turquesa
+Waterpolo|pingpong|turquesa amarillo cobalto
+Partido de los domingos|=|verde blanco*.9 bosque bosque blanco*.9 verde
+Estadio lleno|marea|rojo blanco eléctrico
+Camarín|persiana|hielo cobalto ámbar
+Ducha fría|llovizna|eléctrico celeste hielo
+Sauna|vapor|naranjo tabaco brasa
+Elongar de a dos|hamaca|turquesa cobalto hielo
+Proteína y siesta|=|tabaco cobre*.9 crema*.8 cobre*.9 tabaco nada
+Basket en la cancha|pingpong|naranjo blanco ultra
+Tres segundos en el reloj|relevo|rojo naranjo blanco
+Volley de playa|pingpong|amarillo celeste naranjo
+Tenis nocturno|pingpong|ácido eléctrico bosque
+Skate park|zigzag|naranjo ultra turquesa
+Surf temprano|marea|turquesa cobalto naranjo
+Snowboard|cinta|hielo eléctrico naranjo
+Muay thai|opuestas|rojo dorado eléctrico
+Lucha de cosquillas, round dos|puntitos|naranjo eléctrico ácido
+Camiseta transpirada|deriva|cobalto rojo acero
+Pre entreno|temblor|ácido naranjo fucsia
+Modo bestia|brasas|rojo ácido ultra
+Enfriamiento|deriva|eléctrico turquesa ultra
+Sangre, sudor y risas|tornasol|rojo eléctrico limón
+Campeones|=|dorado rojo dorado dorado eléctrico dorado
+Podio|=|acero dorado cobre cobre dorado acero
+Medalla de oro|=|dorado rojo*.9 dorado eléctrico*.9 dorado rojo*.8
+La previa del partido|cruce|rojo eléctrico amarillo
+Entretiempo|=|verde nada naranjo*.9 naranjo*.9 nada verde
+Equipo rojo|=|rojo blanco*.9 rojo*.9 rojo*.9 nada rojo
+Equipo azul|=|eléctrico blanco*.9 cobalto cobalto blanco*.9 eléctrico
+# El bar de los dos | Tragos, barra y conversación
+Whisky con un hielo|=|whisky whisky*.85 cobre hielo*.7 cobre*.85 whisky
+Negroni|copa|rojo naranjo ámbar
+Old fashioned|copa|whisky sangre naranjo
+Piscola bien helada|burbujas|petróleo turquesa limón
+Terremoto|temblor|limón rosa rojo
+Michelada|=|ámbar rojo*.9 limón*.9 limón*.9 rojo*.9 ámbar
+Cerveza negra|=|tabaco sangre*.9 crema*.8 crema*.8 sangre*.9 tabaco
+Schop de a litro|=|crema dorado ámbar*.9 ámbar*.9 dorado crema
+Gin con pepino|burbujas|bosque turquesa hielo
+Ron y tabaco|deriva|tabaco whisky sangre
+Mezcal ahumado|niebla|cobre musgo naranjo
+Tequila, limón y sal|=|ácido limón blanco blanco limón ácido
+Margarita azul|=|eléctrico turquesa ácido*.9 ácido*.9 turquesa eléctrico
+Vodka con luz negra|=|ultra hielo*.8 violeta violeta hielo*.8 ultra
+Fernet a las dos|=|tabaco sangre ultra*.8 ultra*.8 sangre tabaco
+Jote frío|=|vino sangre uva uva*.9 sangre*.9 vino*.9
+Vino en vaso|dos_ritmos|vino cobre petróleo
+Carménère|=|vino uva*.9 bosque*.8 bosque*.8 uva*.9 vino
+Barra de mármol|=|hielo cobre hielo*.8 cobre*.8 hielo cobre
+Barra de bronce|=|cobre ámbar*.9 petróleo petróleo ámbar*.9 cobre
+Estante de botellas|destellos|cobre tabaco esmeralda
+Bar escondido|=|nada whisky nada sangre whisky*.8 nada
+Puerta trasera|=|nada ácido*.8 nada nada nada sangre
+Jazz en el subterráneo|deriva|cobalto whisky violeta
+Blues y whisky|dialogo|cobalto whisky sangre
+Pool de noche|=|bosque verde bosque ámbar*.8 verde bosque
+Bola ocho|pingpong|ámbar bosque ultra
+Dardos|gota|bosque rojo amarillo
+Karaoke para dos|neon_noche|ultra fucsia turquesa
+Rocola|tornasol|rojo ámbar turquesa
+Última ronda|relevo|whisky cobre cobalto
+La cuenta, por favor|=|nada ámbar ámbar*.8 nada nada cobre*.7
+Parrilla encendida|brasas|rojo naranjo ámbar
+Humo de parrilla|niebla|cobre acero naranjo
+Hamburguesa a medianoche|=|tabaco amarillo rojo bosque*.9 amarillo*.9 tabaco
+Pizza y cerveza|=|rojo ámbar naranjo ámbar rojo dorado
+Sushi en la cama|=|salmón esmeralda blanco blanco*.8 esmeralda salmón
+Ají extra|temblor|rojo naranjo ácido
+Barra de sushi|=|rojo hielo turquesa*.8 turquesa*.8 hielo rojo
+Café cargado|=|tabaco cobre tabaco*.8 crema*.8 cobre tabaco
+Mesa del rincón para dos|=|whisky cobre*.9 nada nada uva*.8 nada
+Conversación larga|fondo_respira|whisky esmeralda cobalto
+Risa con trago en la boca|puntitos|naranjo ámbar turquesa
+Salud por nosotros|abanico|cobre dorado esmeralda
+Vela en una botella|=|nada whisky nada bosque*.8 nada nada
+Terraza con estufa|=|naranjo rojo*.85 marino marino cobalto*.8 naranjo*.8
+After office|=|cobalto cobalto*.85 naranjo naranjo*.9 acero*.9 whisky
+Cócteles de autor|relevo|esmeralda naranjo ultra
+Nos corrieron del bar|neon_falla|rojo whisky ultra
+# Fuego y metal | Cobre, acero, brasas y forja
+Forja|brasas|rojo ámbar acero
+Yunque|eco|naranjo acero brasa
+Acero al rojo|ascenso|acero rojo naranjo
+Hierro y cobre|=|acero cobre acero*.85 cobre*.85 acero cobre
+Cobre chileno|=|cobre cobre*.9 turquesa*.9 turquesa*.8 cobre*.9 cobre
+Cobre oxidado|deriva|turquesa esmeralda cobre
+Bronce viejo|=|oliva cobre petróleo*.9 petróleo*.9 cobre oliva
+Oro líquido|tornasol|dorado naranjo miel
+Titanio quemado|=|eléctrico violeta cobre cobre*.9 violeta*.9 eléctrico*.9
+Titanio|=|acero hielo*.8 cobalto*.8 cobalto*.8 hielo*.8 acero
+Mercurio|deriva|acero hielo eléctrico
+Cromo|espiral|acero blanco cobalto
+Magma|brasas|rojo naranjo sangre
+Lava y océano|marea|rojo cobalto naranjo
+Volcán Villarrica|=|acero rojo naranjo naranjo rojo acero
+Volcán de noche|brasas|sangre naranjo marino
+Ceniza y brasa|=|acero*.7 brasa acero*.7 brasa acero*.7 brasa
+Carbón encendido|=|nada rojo nada rojo*.8 nada rojo*.9
+Soldadora|rayos|petróleo cobalto hielo
+Pólvora|puntitos|amarillo naranjo sangre
+Dinamita|relevo|rojo naranjo blanco
+Mecha corta|fugaz|uva sangre amarillo
+Fósforo|una_cambia|naranjo amarillo sangre
+Encendedor en la oscuridad|=|nada nada naranjo eléctrico*.8 nada nada
+Llama azul|chimenea|eléctrico celeste ultra
+Llama verde|chimenea|verde ácido petróleo
+Llama violeta|chimenea|violeta fucsia marino
+Fuego frío|candil|eléctrico turquesa hielo
+Antorchas|velas|naranjo sangre tabaco
+Templo en llamas|cielo_fuego|sangre rojo ámbar
+Fénix|aurora|rojo naranjo dorado
+Sol de cobre|=|cobre naranjo amarillo*.9 amarillo*.9 naranjo cobre
+Sol negro|=|amarillo naranjo*.9 nada nada nada ultra
+Armadura|=|acero dorado sangre sangre dorado acero
+Espada y escudo|opuestas|acero dorado rojo
+Gladiador|=|brasa dorado tabaco tabaco*.9 dorado*.9 brasa*.9
+Espartanos|terciopelo|sangre rojo dorado
+Vikingos|chimenea|naranjo brasa acero
+Samurái|=|rojo nada hielo hielo nada rojo
+Cuero y cobre|=|tabaco tabaco*.9 cobre ultra*.8 cobre*.9 tabaco
+Cuero negro|terciopelo|sangre tabaco acero
+Cadena de plata|hilo|marino cobalto hielo
+Anillo de acero|hilo|petróleo acero dorado
+Imán|encuentro|rojo acero eléctrico
+Polos de un imán|=|rojo rojo*.8 acero*.8 acero*.8 eléctrico*.8 eléctrico
+Turbina|remolino|acero naranjo cobalto
+Motor a vapor|vapor|cobre acero brasa
+Fundición|marea|naranjo rojo amarillo
+Metal fundido en la noche|cinta|marino naranjo dorado
+# Concierto | Rock, electrónica y after
+Primera fila|cruce|rojo ultra blanco
+Se apagan las luces del estadio|telon|eléctrico ultra blanco
+Encore|abanico|ultra rojo dorado
+Solo de guitarra|cuerda|rojo naranjo ultra
+Solo de batería|eco|eléctrico rojo blanco
+Bajo que retumba|eco|violeta bosque turquesa
+Amplificador a todo|temblor|rojo naranjo ultra
+Rock pesado|opuestas|rojo blanco sangre
+Punk|zigzag|ácido fucsia petróleo
+Grunge|niebla|oliva tabaco cobalto
+Metal|rayos|sangre ultra hielo
+Indie los dos|deriva|turquesa naranjo violeta
+Synthwave|neon_noche|fucsia ultra naranjo
+Techno de madrugada|metronomo|eléctrico ultra blanco
+Techno rojo|eco|sangre rojo blanco
+House en la terraza|animo|turquesa ultra naranjo
+Drum and bass|domino|ácido ultra turquesa
+Trance|aurora|eléctrico ultra turquesa
+Dubstep|temblor|ultra violeta turquesa
+Reggaetón viejo|animo|violeta rojo ámbar
+Trap|deriva|ultra sangre turquesa
+Rap de los noventa|=|dorado sangre dorado*.9 sangre*.9 dorado sangre
+Cumbia rebajada|hamaca|verde amarillo ultra
+Vinilo girando|hilo|tabaco uva ácido
+Cabina del DJ|=|turquesa ultra eléctrico eléctrico ultra turquesa
+After sin hora|deriva|ultra violeta rojo
+After en la casa|=|violeta rojo*.8 nada nada eléctrico*.8 violeta
+Luz estrobo lenta|persiana|blanco ultra eléctrico
+Humo en el escenario|nube|ultra rojo turquesa
+Cañón de luz|faro|ultra marino blanco
+Cabezas móviles|abanico|marino turquesa fucsia
+Pantalla led gigante|ronda|eléctrico fucsia ácido
+Camerino|=|ámbar rojo*.8 ámbar*.9 ámbar*.9 rojo*.8 ámbar
+Prueba de sonido|relevo|turquesa naranjo ultra
+Mosh|puntitos|rojo amarillo ultra
+Te subo a los hombros|ascenso|cobalto turquesa amarillo
+Nuestra canción en vivo|ronda|cobalto violeta naranjo
+Festival al atardecer|cielo_fuego|ultra violeta naranjo
+Festival de noche|guirnalda|naranjo turquesa ultra
+Carpa electrónica|cruce|turquesa ácido ultra
+Sala chica, banda buena|=|rojo rojo*.8 cobalto cobalto*.8 ámbar ámbar*.8
+Micrófono abierto|=|nada nada blanco blanco*.8 nada nada
+Audífonos compartidos|dialogo|turquesa ultra ámbar
+Bar de rock|=|rojo petróleo rojo*.8 ámbar petróleo rojo
+Rave industrial|rayos|ultra sangre ácido
+Bola de espejos oscura|puntitos|hielo ultra eléctrico
+Micro de vuelta|autos|marino rojo ámbar
+Se acaba la música|telon|ultra sangre petróleo
+# Espacio para dos | Planetas, naves y galaxias
+Dos astronautas|dos_lamparas|naranjo turquesa uva
+Estación espacial|=|hielo acero cobalto cobalto naranjo*.8 hielo
+Despegue en tres, dos, uno|ascenso|marino naranjo blanco
+Motores encendidos|brasas|eléctrico turquesa naranjo
+Caminata espacial|luna_pasa|marino ultra naranjo
+Atardecer en Marte|cortina|brasa cobre celeste
+Júpiter|marea|cobre crema brasa
+Urano|=|turquesa agua celeste*.9 celeste*.9 agua turquesa
+Venus ácido|nube|ácido amarillo naranjo
+Mercurio de día|=|naranjo acero blanco*.9 blanco*.9 acero naranjo
+Plutón con frío|=|hielo*.8 tabaco cobalto cobalto tabaco hielo*.8
+Io, la luna de los volcanes|brasas|amarillo rojo ácido
+Europa bajo el hielo|marea|hielo eléctrico turquesa
+Lluvia de meteoritos|nieve|marino ultra naranjo
+Cinturón de asteroides|puntitos|tabaco acero marino
+Agujero negro|remolino|naranjo sangre ultra
+Horizonte de sucesos|=|naranjo ámbar*.9 nada nada eléctrico*.9 cobalto
+Agujero de gusano|espiral|ultra turquesa fucsia
+Supernova|abanico|rojo turquesa blanco
+Enana roja|=|rojo uva rojo*.8 uva*.9 rojo uva*.8
+Gigante azul|lupa|eléctrico cobalto hielo
+Estrella de neutrones|faro|ultra marino hielo
+Púlsar|latido|ultra eléctrico hielo
+Sistema binario|orbita|naranjo eléctrico ultra
+Dos soles|=|naranjo amarillo rojo*.8 rojo*.8 amarillo naranjo
+Planeta esmeralda|nube|esmeralda ácido petróleo
+Planeta de cobre|nube|cobre turquesa sangre
+Andrómeda|solape|ultra fucsia cobalto
+Vía Láctea en Atacama|estrellas|ultra marino crema
+Nebulosa del Cangrejo|solape|rojo turquesa ámbar
+Nebulosa verde|solape|esmeralda eléctrico ácido
+Pilares de la creación|=|tabaco cobre esmeralda turquesa cobre*.9 tabaco
+Polvo cósmico|niebla|violeta cobre turquesa
+Eclipse contigo|=|ultra naranjo ultra*.8 nada amarillo nada
+Satélite perdido|luna_pasa|marino cobalto rojo
+Señal desconocida|respuesta|ácido marino petróleo
+Primer contacto|respuesta|turquesa ultra marino
+Nave nodriza|cerca_respira|turquesa ácido ultra
+Abducción|=|nada nada ácido ácido nada nada
+Colonia en la Luna|ventanas|acero marino turquesa
+Cabina de mando|=|eléctrico ácido*.8 rojo*.8 rojo*.8 ácido*.8 eléctrico
+Órbita compartida|orbita|turquesa cobre marino
+Volver a la Tierra|=|celeste verde*.9 cobalto cobalto verde*.9 celeste
+# Sur y montaña | Camping, bosque y frío rico
+Carpa para dos|=|naranjo naranjo*.8 bosque petróleo bosque cobre*.8
+Fogata y guitarra|chimenea|naranjo rojo bosque
+Bosque de noche con linterna|faro|bosque petróleo ámbar
+Torres al amanecer|=|naranjo rojo*.9 cobre cobalto*.9 petróleo acero
+Refugio de montaña|=|ámbar cobre hielo*.8 acero cobalto*.8 tabaco
+Cumbre los dos|ascenso|bosque acero hielo
+Saco doble|=|cobre brasa*.8 petróleo petróleo brasa*.8 cobre
+Termas bajo la nieve|nieve|turquesa cobalto hielo
+Termas de noche|vapor|turquesa petróleo ámbar
+Lago Todos los Santos|=|esmeralda turquesa bosque bosque turquesa esmeralda
+Río Baker|marea|turquesa eléctrico esmeralda
+Araucarias|=|bosque musgo cobre*.8 cobre*.8 musgo bosque
+Lenga en otoño|hojas|rojo naranjo tabaco
+Alerce milenario|=|brasa tabaco bosque bosque tabaco brasa
+Niebla en Chiloé|niebla|petróleo musgo acero
+Palafitos|=|rojo amarillo*.9 turquesa cobalto naranjo esmeralda
+Curanto|brasas|naranjo musgo brasa
+Lluvia en el techo de lata|lluvia|petróleo cobre acero
+Estufa a leña|=|naranjo rojo*.9 tabaco nada nada tabaco*.8
+Tormenta en la cordillera|rayos|bosque acero blanco
+Cóndor|luna_pasa|celeste cobalto tabaco
+Puma|susurro|tabaco petróleo ámbar
+Zorro culpeo|=|cobre naranjo tabaco tabaco*.8 oliva oliva*.8
+Huemul|=|tabaco musgo hielo*.8 hielo*.8 musgo tabaco
+Cielo del Elqui|estrellas|uva cobalto ámbar
+Salar al atardecer|cortina|cobre ultra hielo
+Géiser del Tatio|vapor|hielo naranjo cobalto
+Valle de la Luna|=|cobre brasa tabaco ultra*.8 ultra*.9 cobalto
+Desierto estrellado|fugaz|ultra cobre hielo
+Hacha y leña|=|rojo tabaco cobre cobre tabaco rojo
+Camisa de leñador|persiana|rojo petróleo tabaco
+Mate compartido|=|musgo oliva ámbar*.9 ámbar*.9 oliva musgo
+Cascada escondida|ascenso|petróleo esmeralda hielo
+Musgo y piedra|=|musgo acero*.8 ámbar*.8 musgo*.9 bosque acero
+Puente colgante|hamaca|bosque turquesa tabaco
+Trekking con barro|deriva|tabaco oliva naranjo
+Huellas en la nieve|semillas|hielo cobalto turquesa
+Luciérnagas en el bosque|bichitos|bosque petróleo ácido
+Aurora austral|aurora|ácido turquesa violeta
+Noche polar|=|cobalto turquesa*.9 ultra ultra turquesa*.9 cobalto
+Iglú|=|hielo celeste ámbar*.8 ámbar*.8 celeste hielo
+Trineo|cinta|hielo cobalto rojo
+Último rayo en la cumbre|cortina|cobalto acero naranjo
+Chocolate en el refugio|=|tabaco crema*.8 brasa brasa crema*.8 tabaco
+Kayak al amanecer|bote|petróleo turquesa naranjo
+Pesca de madrugada|bote|marino bosque ámbar
+Valdivia con lluvia|llovizna|bosque acero turquesa
+Quedarse una noche más|=|ámbar naranjo*.8 bosque esmeralda*.8 cobalto*.9 marino
+# Mar adentro | Agua, surf y noches en la costa
+Buceo nocturno|medusas|petróleo marino turquesa eléctrico
+Tiburones|susurro|cobalto petróleo hielo
+Manta raya|luna_pasa|cobalto turquesa hielo
+Submarino|=|ácido*.8 petróleo cobalto cobalto petróleo rojo*.8
+Barco hundido|deriva|petróleo tabaco turquesa
+Tesoro en el fondo|destellos|petróleo cobalto dorado
+Ancla|=|cobalto acero rojo*.8 rojo*.8 acero cobalto
+Marineros|=|cobalto blanco cobalto*.9 cobalto*.9 blanco cobalto
+Puerto de Valparaíso|azotea|cobalto ultra naranjo
+Grúas del puerto|=|naranjo nada amarillo rojo*.9 nada cobalto
+Faro en la tormenta|faro|petróleo cobalto ámbar
+Ola de tres metros|marea|turquesa cobalto blanco
+Ola Punta de Lobos|marea|esmeralda petróleo hielo
+Tabla encerada|cinta|turquesa naranjo amarillo
+Traje de neopreno|=|petróleo turquesa petróleo naranjo*.8 petróleo turquesa
+Fogata en la arena|chimenea|naranjo ámbar cobalto
+Noche en Pichilemu|=|naranjo cobre*.9 cobalto petróleo cobalto*.8 turquesa*.8
+Mar de noche contigo|hamaca|cobalto petróleo hielo
+Bañarse a medianoche|gota|marino cobalto turquesa
+Plancton que brilla|semillas|marino turquesa eléctrico
+Corriente de Humboldt|deriva|petróleo eléctrico esmeralda
+Isla de Pascua|=|brasa tabaco cobalto turquesa*.9 tabaco brasa
+Moáis al atardecer|cortina|naranjo tabaco ultra
+Caleta|=|turquesa rojo amarillo amarillo cobalto turquesa
+Roca y espuma|eco|hielo petróleo acero
+Velero negro|bote|marino ultra hielo
+Pirata|=|rojo nada hielo*.9 nada dorado nada
+Kraken|medusas|petróleo ultra ácido rojo
+Abismo|una_respira|eléctrico turquesa nada
+Presión bajo el agua|cerca_respira|eléctrico cobalto petróleo
+Arrecife de noche|tornasol|fucsia turquesa naranjo
+Coral de fuego|deriva|rojo turquesa amarillo
+Orca|persiana|hielo petróleo cobalto
+Ballena azul|latido|cobalto petróleo celeste
+Delfines|relevo|turquesa celeste cobalto
+Moto de agua|cometa|turquesa amarillo hielo
+Yate para dos|bote|turquesa cobalto blanco
+Bronceados|deriva|cobre amarillo turquesa
+Lentes de sol|cortina|turquesa ultra naranjo
+Toalla compartida|=|turquesa naranjo turquesa*.9 naranjo*.9 turquesa naranjo
+Viento sur|hojas|cobalto turquesa arena
+Dunas de Concón|=|arena cobre cobalto*.9 celeste*.9 cobre arena
+Marejada|temblor|petróleo cobalto hielo
+Muelle de noche|azotea|petróleo cobalto ámbar
+Red de pesca|tejido|petróleo cobalto naranjo
+Caldillo y vino blanco|=|naranjo limón*.9 turquesa*.8 turquesa*.8 limón*.9 naranjo
+Sal en la piel|deriva|celeste cobre hielo
+Última zambullida|gota|cobalto eléctrico naranjo
+La costa desde el auto|ventana_sol|celeste turquesa naranjo
+# Pantalla grande | Géneros de película para ver de a dos
+Película de acción|opuestas|naranjo petróleo blanco
+Persecución en auto|autos|petróleo rojo blanco
+Explosión en cámara lenta|abanico|rojo naranjo amarillo
+Ciencia ficción ochentera|=|naranjo ámbar*.9 eléctrico eléctrico*.9 fucsia ultra
+Terror y frazada|=|sangre nada nada petróleo*.8 nada cobre*.8
+No abras esa puerta|respuesta|sangre petróleo ácido
+Vampiros|terciopelo|sangre vino ultra
+Hombre lobo|luna|hielo petróleo ámbar
+Zombis|=|ácido*.8 musgo sangre sangre musgo ácido*.8
+Casa embrujada|neon_falla|petróleo ácido violeta
+Asesino suelto|respuesta|rojo marino petróleo
+Detective|persiana|ámbar petróleo tabaco
+Cine negro|=|hielo nada acero nada acero*.8 nada
+Mafia italiana|=|whisky sangre bosque bosque sangre whisky
+Western|=|naranjo tabaco brasa brasa tabaco cobalto*.8
+Duelo al mediodía|opuestas|amarillo cobre rojo
+Superhéroes|=|rojo eléctrico amarillo amarillo eléctrico rojo
+Superhéroe de noche|=|amarillo nada acero acero nada cobalto
+Héroe de rojo y azul|diagonal|rojo eléctrico rojo
+Martillo y trueno|rayos|acero cobalto blanco
+Escudo con estrella|=|rojo blanco eléctrico eléctrico blanco rojo
+Guerra de las galaxias lejanas|opuestas|eléctrico rojo verde
+Sable verde|hilo|petróleo bosque ácido
+Sable violeta|hilo|marino ultra violeta
+Rebelión|abanico|cobalto naranjo blanco
+Distopía|=|naranjo mandarina*.9 tabaco tabaco mandarina*.9 turquesa*.8
+Desierto y especias|cielo_fuego|tabaco cobre naranjo
+Mundo azul|bichitos|cobalto ultra turquesa
+Dinosaurios|lluvia|bosque petróleo amarillo
+Aventura en la selva|palmeras|bosque esmeralda ámbar turquesa
+Templo perdido|velas|ámbar dorado bosque
+Robo al banco|faro|marino petróleo rojo
+Agente secreto|=|dorado nada rojo*.8 nada hielo*.8 nada
+Artes marciales|cruce|rojo dorado petróleo
+Kung fu bajo la lluvia|lluvia|petróleo rojo hielo
+Mecha japonés|=|eléctrico amarillo blanco rojo amarillo eléctrico*.9
+Romance entre hombres|encuentro|cobalto cobre turquesa
+Nuestra película|aurora|cobre cobalto turquesa
+Créditos finales|ascenso|marino acero blanco
+Escena después de los créditos|gota|marino petróleo rojo
+Comedia tonta|puntitos|amarillo turquesa naranjo
+Documental de animales|deriva|oliva tabaco celeste
+Serie policial|opuestas|rojo eléctrico marino
+Maratón de sagas|ronda|cobalto rojo dorado
+Cabritas en la cama|=|dorado rojo*.9 crema*.9 rojo*.9 dorado crema*.9
+Final abierto|deriva|cobalto naranjo petróleo
+Se durmió en la mitad|=|nada nada cobalto*.9 petróleo nada nada
+# En la cama | Cerca, bajo y sin apuro
+Piel con piel|solape|cobre brasa vino
+Verde profundo|=|bosque petróleo esmeralda*.8 esmeralda*.8 petróleo bosque
+Violeta profundo|=|morado petróleo*.9 uva uva petróleo*.9 morado
+Ámbar profundo|=|cobre tabaco whisky whisky tabaco cobre
+Sábanas negras|=|uva*.7 sangre nada nada uva*.8 cobre*.8
+Sábanas revueltas|terciopelo|cobalto ultra cobre
+Respirar al mismo ritmo|respirar|petróleo cobre ámbar
+Tu cuello|cerca_respira|rojo cobre ultra
+Tu espalda|luna|cobre marino ámbar
+Barba de tres días|deriva|tabaco cobre brasa
+Beso con ganas|encuentro|rojo brasa naranjo
+Beso contra la pared|respirar|rojo ultra fucsia
+Luz que entra por la persiana|persiana|naranjo petróleo cobre
+Calor de enero|deriva|rojo naranjo ultra
+Frío afuera, calor adentro|=|rojo cobre rojo*.8 cobalto cobalto*.8 acero
+Sin polera|fondo_respira|cobre rojo cobalto
+La puerta cerrada|=|rojo*.8 nada ultra*.8 ultra*.8 nada rojo*.8
+No prendas la luz|=|nada nada nada bosque*.8 cobre*.8 nada
+Susurro en la oreja|susurro|sangre uva cobre
+Masaje en los hombros|hamaca|cobre brasa uva
+Aceite tibio|copa|ámbar cobre dorado
+Vela de cuero|velas|cobre tabaco sangre
+Vela azul|=|nada eléctrico nada ultra*.6 nada nada
+Dos velas rojas|velas|rojo sangre bosque
+Tentación|terciopelo|sangre rojo ultra
+Peligro rico|latido|sangre rojo naranjo
+Despacito|hamaca|rojo violeta cobre
+A media luz|=|cobre*.9 cobre*.7 nada nada ultra*.7 ultra*.8
+Lo que pasa en la pieza|deriva|sangre ultra cobre
+Otra vez|ronda|rojo ultra naranjo
+Sin mirar la hora|deriva|petróleo ultra cobre
+Después|=|cobre cobre*.8 petróleo petróleo*.8 cobalto cobalto*.8
+Agua fría a las tres|=|nada nada turquesa*.9 turquesa*.8 nada nada
+Duerme en mi pecho|latido|uva petróleo cobre
+Piernas encima|=|cobalto*.9 cobalto*.8 cobre*.9 cobre*.8 cobalto*.9 cobalto*.8
+Ronquidos tiernos|hamaca|marino petróleo acero
+Cinco minutos más contigo|cortina|cobalto cobre ámbar
+Despertar a su lado|ventana_sol|ámbar cobre celeste
+Domingo sin ropa de salir|ventana_sol|miel naranjo turquesa
+Pelo revuelto|ventana_sol|crema cobre verde
+Luz roja al fondo|=|cobalto*.7 nada rojo rojo*.9 nada cobalto*.7
+Luz azul al fondo|=|naranjo*.7 nada eléctrico eléctrico*.9 nada naranjo*.7
+Luz violeta al fondo|=|uva*.6 nada violeta ultra nada fucsia*.6
+Luz verde al fondo|=|uva*.7 nada esmeralda esmeralda*.9 nada uva*.7
+Luz de cobre al fondo|=|turquesa*.6 nada cobre cobre*.9 nada turquesa*.6
+Nada más que tú|una_cambia|rojo ultra cobre
+Guerra de almohadas|pingpong|eléctrico naranjo rojo
+Quédate|cerca_respira|ámbar cobre cobalto
+# Orgullo | Banderas y colores para mostrar
+Bandera de los hombres|=|esmeralda turquesa menta hielo celeste*.9 ultra
+Verde a violeta|=|bosque jade agua celeste cobalto morado
+Orgullo en movimiento|ascenso|esmeralda hielo ultra
+Orgullo completo|tornasol|rojo amarillo violeta
+Orgullo que camina|domino|rojo amarillo eléctrico
+Orgullo que respira|deriva|rojo verde violeta
+Orgullo en espejo|espejo|rojo eléctrico amarillo
+Orgullo de noche|=|sangre cobre bosque petróleo cobalto uva
+Bandera en la ventana|hojas|esmeralda turquesa ultra
+Dos hombres, una bandera|=|esmeralda jade hielo hielo cobalto ultra
+La marcha|espiral|rojo amarillo violeta
+Alameda de colores|ronda|naranjo verde violeta
+Carro alegórico|diagonal|fucsia amarillo turquesa
+Confeti de junio|puntitos|fucsia amarillo turquesa
+Besarte en la calle|abrazo|esmeralda ultra hielo
+De la mano en público|encuentro|turquesa ultra hielo
+Sin escondernos|abanico|marino turquesa amarillo
+Primera marcha juntos|ascenso|rojo verde ultra
+Orgullosos|animo|esmeralda turquesa ultra
+Familia elegida|tornasol|naranjo turquesa violeta
+Acuerdo firmado|=|dorado esmeralda hielo hielo ultra dorado
+Dos novios|=|dorado cobalto hielo hielo cobalto dorado
+Los novios se besan|encuentro|cobalto dorado hielo
+Dos anillos iguales|hilo|cobalto esmeralda dorado
+Primer baile de casados|orbita|cobalto dorado hielo
+Somos así|opuestas|turquesa violeta amarillo
+Libres|aurora|rojo amarillo eléctrico
+Amor sin explicación|solape|turquesa ultra verde
+Drag en el escenario|neon_noche|fucsia dorado ultra
+Lentejuelas|destellos|ultra fucsia dorado
+Pista de la disco|puntitos|fucsia eléctrico limón
+Bar de ambiente|=|fucsia ultra turquesa turquesa ultra fucsia
+Pop a todo volumen|animo|fucsia turquesa amarillo
+Himno de la noche|cruce|fucsia dorado eléctrico
+Osos|=|tabaco cobre amarillo crema*.8 acero tabaco*.8
+Verano de 1969|hamaca|naranjo fucsia amarillo
+Triángulo|=|fucsia*.9 uva*.8 fucsia uva fucsia*.9 uva*.8
+Clavel verde|=|verde esmeralda nada nada jade verde*.9
+Violetas en la solapa|=|violeta nada bosque bosque nada violeta
+Arcoíris de neón|neon_noche|rojo ácido ultra
+Arcoíris después de la pelea|cortina|petróleo violeta amarillo
+Arcoíris en la pared|cortina|violeta turquesa rojo
+Arcoíris eléctrico|espiral|fucsia ácido eléctrico
+Arcoíris oscuro|marea|sangre bosque ultra
+Trío de azules|=|celeste eléctrico ultra celeste eléctrico ultra
+Trío de verdes|=|ácido esmeralda bosque ácido esmeralda bosque
+Salir juntos del clóset|telon|turquesa violeta amarillo
+Todos los colores, los dos|tornasol|rojo verde ultra
+Verde, blanco y azul|marea|esmeralda cobalto hielo
+Nuestra bandera|=|cobalto turquesa cobre cobre turquesa cobalto
+# Poderes | Anime, magia y criaturas
+Despertó su poder|ascenso|cobalto amarillo blanco
+Aura dorada|fondo_respira|dorado naranjo amarillo
+Aura azul|fondo_respira|hielo eléctrico cobalto
+Aura roja|fondo_respira|naranjo rojo sangre
+Aura negra|terciopelo|uva ultra sangre
+Bola de energía|lupa|cobalto eléctrico turquesa
+Rayo en la mano|rayos|cobalto eléctrico hielo
+Técnica prohibida|remolino|sangre ultra rojo
+Ojo rojo|=|ultra rojo ultra*.8 ultra*.8 rojo ultra
+Sello maldito|cerca_respira|violeta sangre ultra
+Dominio expandido|lupa|ultra rojo eléctrico
+Fusión|abrazo|naranjo eléctrico blanco
+Entrenamiento en la montaña|deriva|bosque naranjo celeste
+Torneo|opuestas|naranjo bosque amarillo
+Ninja de la hoja|hojas|bosque naranjo ácido
+Ninja de la niebla|niebla|petróleo acero cobalto
+Cazador de demonios|marea|turquesa cobalto rojo
+Respiración del agua|marea|eléctrico celeste hielo
+Respiración del fuego|aurora|rojo naranjo amarillo
+Respiración del trueno|rayos|ámbar petróleo amarillo
+Respiración del viento|hojas|esmeralda menta hielo
+Espada negra|hilo|marino sangre rojo
+Katana al sol|cinta|acero naranjo hielo
+Demonio de la luna|luna|ultra sangre hielo
+Nueve colas|medusas|brasa tabaco naranjo rojo
+Dragón azul|espiral|cobalto turquesa hielo
+Dragón rojo|espiral|sangre naranjo rojo
+Dragón de jade|espiral|bosque jade dorado
+Dos dragones|orbita|rojo esmeralda petróleo
+Tigre blanco|persiana|hielo uva ámbar
+Cuervo|susurro|ultra marino rojo
+Alquimia|tornasol|dorado esmeralda sangre
+Magia de hielo|nieve|eléctrico cobalto hielo
+Magia de sangre|medusas|uva sangre rojo fucsia
+Magia verde|burbujas|bosque esmeralda ácido
+Círculo mágico|hilo|ultra violeta turquesa
+Grimorio|destellos|uva tabaco ácido
+Runa encendida|eco|eléctrico petróleo turquesa
+Titán|latido|bosque brasa amarillo
+Piloto de robot|=|violeta ácido violeta*.9 ácido*.9 violeta naranjo
+Chico mágico|estrellas|eléctrico ultra amarillo
+Amigos hasta la muerte|encuentro|naranjo cobalto amarillo
+Rivales que se gustan|opuestas|naranjo ultra fucsia
+Opening a todo volumen|diagonal|rojo amarillo eléctrico
+Ending triste|cortina|violeta cobalto naranjo
+Capítulo de playa|marea|turquesa celeste amarillo
+Azotea del colegio|cielo_fuego|celeste ultra naranjo
+Fuegos del festival|puntitos|rojo turquesa dorado
+Espíritus del bosque|bichitos|petróleo bosque hielo
+Tren sobre el agua|tren|turquesa ultra ámbar
+# Motor y noche | Estilo oscuro, cuero y velocidad
+Chaqueta de cuero|=|tabaco nada cobre nada tabaco sangre*.9
+Bar de motoqueros|=|rojo naranjo nada nada ámbar*.9 rojo
+Moto bajo la lluvia|lluvia|marino petróleo rojo
+Casco negro|=|eléctrico nada nada nada nada rojo
+Medianoche en el garage|=|naranjo nada hielo*.8 hielo*.8 nada eléctrico
+Carrera clandestina|autos|ultra fucsia turquesa
+Bandera a cuadros|persiana|blanco petróleo rojo
+Luz bajo el auto|=|ultra turquesa ultra*.8 turquesa*.8 ultra turquesa
+Luz bajo el auto, roja|=|rojo ultra*.9 rojo*.8 ultra*.8 rojo ultra*.9
+Turbo|cometa|petróleo naranjo hielo
+Óxido nitroso|domino|cobalto turquesa hielo
+Velocímetro|ascenso|ácido naranjo rojo
+Línea roja|abanico|blanco naranjo rojo
+Frenos calientes|=|rojo naranjo petróleo*.8 petróleo*.8 amarillo*.9 rojo
+Doble tracción|dos_ritmos|naranjo oliva tabaco
+Jeep con barro|=|oliva tabaco naranjo naranjo tabaco oliva
+Negro y dorado|=|dorado nada dorado*.8 nada dorado nada
+Negro y verde|=|ácido nada esmeralda nada ácido nada
+Negro y turquesa|=|turquesa nada turquesa*.8 nada turquesa nada
+Negro y violeta|=|violeta nada ultra nada violeta nada
+Negro y cobre|=|nada cobre cobre*.9 nada petróleo*.8 nada
+Negro y azul|=|eléctrico nada cobalto nada eléctrico nada
+Humo rojo|nube|rojo sangre petróleo
+Humo azul|nube|eléctrico cobalto ultra
+Humo verde|nube|esmeralda bosque turquesa
+Tinta de tatuaje|deriva|marino petróleo sangre
+Aguja y tinta|temblor|cobalto rojo petróleo
+Tatuaje a juego|espejo|rojo bosque eléctrico
+Perfume de madera|deriva|tabaco bosque whisky
+Perfume caro|copa|uva whisky acero
+Camisa negra abierta|=|whisky nada sangre*.9 sangre*.9 nada whisky
+Traje azul noche|=|marino hielo*.7 cobalto cobalto hielo*.7 marino
+Reloj de acero|metronomo|acero cobalto hielo
+Corbata suelta|cinta|marino vino cobre
+Zapatillas nuevas|=|blanco ácido naranjo naranjo ácido blanco
+Barbería|=|rojo blanco eléctrico rojo blanco eléctrico
+Corte recién hecho|=|hielo eléctrico hielo*.8 ámbar hielo eléctrico
+Loft de ladrillo|=|brasa ámbar tabaco acero tabaco ámbar
+Ventanal con lluvia|llovizna|cobalto tabaco naranjo
+Billar en penumbra|=|nada bosque ámbar*.9 nada bosque*.9 nada
+Caja fuerte|=|acero nada dorado dorado nada acero
+Serpiente|espiral|bosque ácido tabaco
+Escorpión|=|sangre nada ámbar ámbar nada sangre
+Halcón nocturno|luna_pasa|marino tabaco ámbar
+Elegancia oscura|terciopelo|petróleo marino cobre
+Hotel de diseño|=|cobre petróleo cobre*.8 petróleo*.9 violeta*.8 petróleo
+Piscina del hotel|vapor|turquesa ultra cobre
+Noche sin testigos|=|nada uva nada sangre nada petróleo
+# Fijas con carácter | Quietas y con colores marcados
+Cobre y petróleo|=|petróleo cobre petróleo*.9 cobre*.9 petróleo cobre
+Cobre y ultravioleta|=|cobre ultra ultra*.9
+Esmeralda y cobre|=|esmeralda esmeralda*.9 cobre
+Esmeralda y ámbar|=|ámbar esmeralda bosque
+Azul eléctrico y naranjo|=|eléctrico eléctrico*.9 naranjo
+Azul eléctrico y ácido|=|eléctrico ácido eléctrico*.8
+Rojo y petróleo|=|petróleo petróleo*.9 rojo
+Rojo y verde bosque|=|bosque rojo bosque*.8
+Rojo, azul y nada|=|rojo eléctrico nada
+Violeta y ámbar|=|ámbar violeta ultra
+Violeta y verde ácido|=|violeta ácido violeta*.8
+Violeta y turquesa|=|turquesa violeta violeta*.9
+Ultravioleta y rojo|=|rojo ultra*.9 ultra
+Ultravioleta y hielo|=|hielo ultra ultra*.8
+Turquesa y cobre|=|cobre cobre*.8 turquesa turquesa*.9 cobre*.8 cobre
+Turquesa y sangre|=|sangre sangre*.9 turquesa
+Whisky y bosque|=|whisky bosque whisky*.8
+Whisky y marino|=|whisky whisky*.8 marino
+Whisky y esmeralda|=|esmeralda whisky whisky*.9
+Ladrillo y cobalto|=|ladrillo cobalto ladrillo*.9
+Mostaza y petróleo|=|amarillo*.8 petróleo amarillo*.7
+Mostaza y vino|=|amarillo*.8 vino vino*.9
+Oliva y naranjo|=|oliva oliva*.9 naranjo
+Oliva y violeta|=|oliva violeta oliva*.8
+Arena y cobalto|=|arena cobalto cobalto*.9
+Acero y rojo|=|acero acero*.9 rojo
+Acero y naranjo|=|naranjo acero acero*.9
+Hielo y sangre|=|hielo sangre sangre*.9
+Hielo y bosque|=|hielo bosque bosque*.9
+Tres metales|=|dorado acero cobre
+Tres bosques|=|ácido*.9 bosque petróleo
+Tres fuegos|=|amarillo naranjo rojo
+Tres océanos|=|turquesa eléctrico marino
+Tres noches|=|cobalto ultra uva
+Cuatro elementos|=|naranjo turquesa hielo*.9 bosque rojo eléctrico
+Fuego cruzado|=|rojo eléctrico naranjo rojo*.9 cobalto naranjo
+Franjas de equipo|=|rojo eléctrico rojo eléctrico rojo eléctrico
+Franjas de abeja|=|amarillo nada amarillo nada amarillo nada
+Franjas ácidas|=|ácido turquesa ácido turquesa ácido turquesa
+Degradé de fuego|=|amarillo ámbar naranjo mandarina rojo sangre
+Degradé de mar|=|hielo turquesa calipso eléctrico cobalto marino
+Degradé de selva|=|ácido verde esmeralda bosque petróleo cobalto
+Degradé eléctrico|=|turquesa celeste eléctrico ultra violeta fucsia
+Degradé de óxido|=|turquesa esmeralda oliva tabaco cobre brasa
+Degradé de madrugada|=|marino cobalto ultra violeta brasa naranjo
+Esquinas rojas|=|rojo petróleo*.8 rojo rojo petróleo*.8 rojo
+Esquinas de cobre|=|cobre marino cobre cobre marino cobre
+Centro de fuego|=|petróleo naranjo petróleo petróleo naranjo petróleo
+Centro de hielo|=|ultra hielo ultra ultra hielo ultra
+# Domingo de los dos | Para estar en la pieza sin hacer nada
+Desayuno de campeones|=|amarillo turquesa naranjo turquesa*.9 amarillo naranjo*.9
+Huevos revueltos en la cama|=|amarillo crema*.9 verde*.8 verde*.8 crema*.9 amarillo
+Resaca compartida|=|petróleo petróleo*.8 cobre*.8 cobre*.8 petróleo*.8 petróleo
+Cortinas a medio abrir|cortina|celeste petróleo ámbar
+Partido en la tele|=|verde ámbar*.9 eléctrico*.8 eléctrico*.8 ámbar*.9 verde
+Siesta de dos horas|hamaca|petróleo musgo cobre
+Siesta con ventilador|remolino|turquesa celeste petróleo
+Cocinar sin polera|=|naranjo verde*.9 ámbar ámbar rojo*.8 naranjo
+Música mientras ordenas|relevo|turquesa naranjo cobalto
+Ropa de los dos revuelta|solape|cobalto brasa oliva
+Planta que sobrevivió|=|verde bosque ámbar ámbar bosque ácido*.8
+El gato nos mira|=|ácido*.9 nada ácido*.8 nada cobre cobre*.8
+Lego en el suelo|=|rojo amarillo eléctrico verde naranjo eléctrico*.8
+Armar un mueble|=|crema naranjo acero acero naranjo crema
+Afeitarse juntos|=|hielo turquesa hielo*.9 hielo*.9 turquesa hielo
+Podcast y mate|deriva|musgo ámbar petróleo
+Tele en silencio|ventanas|cobalto uva celeste
+Discusión boba|metronomo|naranjo turquesa rojo
+Ya, perdón|encuentro|petróleo cobre miel
+Pedir delivery|autos|marino naranjo rojo
+Ramen los dos|copa|naranjo crema rojo
+Anticuchos en el balcón|brasas|naranjo rojo bosque
+Atardecer desde la cama|cortina|naranjo cobre violeta
+Se largó a llover|lluvia|petróleo ámbar celeste
+Frazada en el sillón|=|tabaco oliva cobre cobre oliva tabaco
+Cada uno en su teléfono|dialogo|eléctrico turquesa cobre
+Muéstrame ese video|puntitos|eléctrico naranjo ácido
+Plan cancelado, qué rico|=|cobre turquesa*.8 cobre*.8 turquesa*.7 cobre turquesa*.8
+Ducha juntos|llovizna|turquesa cobre hielo
+Toalla en la cintura|vapor|celeste cobre turquesa
+Pijama de calzoncillo|=|cobalto rojo*.8 cobalto*.9 ámbar cobalto ámbar*.8
+Cucharita al revés|=|cobre*.9 bosque*.9 cobalto*.8 cobre*.8 bosque*.8 cobalto*.9
+Quién apaga la luz|balanza|cobre cobalto ámbar
+Última serie del domingo|=|ultra cobre*.8 eléctrico*.8 eléctrico*.8 cobre*.8 ultra
+Mañana hay que trabajar|=|acero naranjo*.8 marino marino naranjo*.8 acero
+Alarma a las siete|ascenso|cobalto naranjo amarillo
+Te espero con comida|=|ámbar naranjo esmeralda*.8 esmeralda*.8 naranjo ámbar
+Mudarnos juntos|semillas|petróleo ámbar cobalto
+Nuestra primera pieza|=|ámbar esmeralda cobalto cobalto*.9 esmeralda*.9 ámbar
+Cuadro chueco|=|naranjo cobalto*.9 cobalto*.8 amarillo cobalto cobalto*.8
+Luz que elegimos juntos|fondo_respira|cobre turquesa ultra
+Calor de hogar, de los dos|=|cobre ámbar brasa brasa*.9 ámbar*.9 cobre*.9
+Leer espalda con espalda|=|crema petróleo crema*.9 ámbar cobalto*.9 ámbar*.9
+Crucigrama difícil|persiana|ámbar cobalto verde
+Reírse de la nada|animo|amarillo turquesa naranjo
+Lunes los dos|=|eléctrico hielo*.9 naranjo naranjo hielo*.9 eléctrico
+# Selva y bestias | Animales, plantas y noches salvajes
+Selva de noche|palmeras|petróleo bosque ácido turquesa
+Jaguar|deriva|ámbar bosque tabaco
+Tigre|persiana|naranjo uva amarillo
+León|=|ámbar cobre brasa brasa cobre ámbar
+Gorila de montaña|=|bosque acero musgo musgo acero bosque
+Cocodrilo|susurro|musgo petróleo amarillo
+Rana venenosa|=|eléctrico nada naranjo naranjo nada eléctrico
+Camaleón completo|tornasol|ácido naranjo violeta
+Escarabajo metálico|tornasol|esmeralda cobalto cobre
+Tucán|=|naranjo amarillo petróleo petróleo rojo*.9 naranjo
+Guacamayo|=|rojo amarillo eléctrico eléctrico*.9 verde rojo
+Pavo real macho|abanico|cobalto turquesa esmeralda
+Orquídea salvaje|tornasol|violeta esmeralda fucsia
+Planta carnívora|cerca_respira|ácido rojo bosque
+Río Amazonas|marea|bosque tabaco turquesa
+Tormenta tropical|rayos|petróleo esmeralda ácido
+Monzón|lluvia|esmeralda petróleo hielo
+Liana|hamaca|bosque ácido tabaco
+Hongos que brillan|bichitos|uva petróleo turquesa
+Manglar|bote|petróleo bosque ámbar
+Volcán en la jungla|brasas|bosque rojo naranjo
+Templo con musgo|=|musgo ámbar bosque bosque ámbar musgo
+Sabana al atardecer|cielo_fuego|oliva ámbar rojo
+Sabana de noche|azotea|marino tabaco ámbar
+Cobra|espiral|tabaco dorado bosque
+Oso pardo|=|tabaco tabaco*.9 brasa*.8 brasa*.8 bosque bosque*.9
+Oso polar|=|hielo celeste*.9 cobalto cobalto celeste*.9 hielo
+Lobo ártico|luna|hielo cobalto turquesa
+Águila|luna_pasa|cobalto celeste dorado
+Manada|ronda|tabaco acero petróleo
+Rugido|eco|ámbar bosque rojo
+Ojos en la oscuridad|=|nada ácido nada nada ácido*.9 nada
+Huella fresca|semillas|bosque musgo naranjo
+Cactus|=|verde bosque fucsia*.9 fucsia*.9 bosque verde
+Cactus en flor|gota|bosque verde fucsia
+Bambú|=|ácido*.9 verde bosque bosque verde ácido*.9
+Bambú con viento|hojas|bosque ácido limón
+Té verde helado|=|lima verde*.9 turquesa*.8 turquesa*.8 verde*.9 lima
+Mango verde|=|lima amarillo naranjo naranjo amarillo lima
+Cacao amargo|=|tabaco sangre cobre cobre*.8 sangre*.9 tabaco*.9
+Pimienta roja|puntitos|rojo naranjo tabaco
+Canopia|solape|verde bosque amarillo
+Insecto de luz|cometa|petróleo ácido amarillo
+Sapo de neón|=|ácido fucsia*.9 turquesa turquesa fucsia*.9 ácido
+Pantano|niebla|musgo petróleo ácido
+Safari nocturno|faro|oliva tabaco ámbar
+Dormir en la copa de un árbol|estrellas|bosque petróleo ámbar
+# Viajes pendientes | Lugares para conocer de a dos
+Berlín bajo cero|=|rojo nada ácido*.8 acero nada rojo*.8
+Berlín, cuatro de la mañana|metronomo|ultra rojo hielo
+Madrid en verano|=|rojo amarillo*.9 naranjo naranjo amarillo*.9 fucsia*.9
+Chueca de noche|neon_noche|fucsia naranjo turquesa
+Barcelona desde el búnker|azotea|cobalto violeta naranjo
+Lisboa con eléctrico amarillo|tren|cobalto naranjo amarillo
+Roma de noche|=|ámbar cobre bosque bosque*.9 cobre ámbar
+Nápoles|=|rojo celeste*.9 amarillo verde*.9 coral cobalto
+París sin cliché|=|cobalto ámbar acero acero ámbar cobalto
+Londres con niebla|niebla|acero ámbar rojo
+Ámsterdam en bici|=|rojo naranjo*.9 bosque cobalto naranjo*.9 rojo
+Canales de noche|bote|uva petróleo rojo
+Copenhague|=|rojo amarillo cobalto turquesa naranjo*.9 celeste
+Reikiavik|aurora|ácido turquesa cobalto
+Noruega en cabaña|=|rojo ámbar cobalto cobalto*.9 turquesa*.8 ámbar*.9
+Atenas al sol|cortina|eléctrico celeste amarillo
+Mikonos los dos|=|blanco eléctrico turquesa turquesa eléctrico blanco
+Sahara|cielo_fuego|cobre naranjo violeta
+Egipto|diagonal|dorado cobalto turquesa
+Dubái|ventanas|cobalto turquesa dorado
+Bombay de fiesta|diagonal|naranjo fucsia verde
+Vietnam en moto|autos|bosque rojo amarillo
+Bali al amanecer|cortina|bosque turquesa naranjo
+Shibuya|autos|ultra rojo turquesa
+Kioto de noche|=|rojo brasa ámbar*.9 bosque brasa rojo
+Osaka|=|amarillo rojo turquesa turquesa rojo amarillo
+Hong Kong|=|rojo ácido turquesa fucsia*.9 ámbar eléctrico
+Singapur|aurora|esmeralda ultra fucsia
+Sídney|abanico|cobalto turquesa blanco
+Nueva Zelanda|=|esmeralda ácido*.8 turquesa turquesa celeste*.9 bosque
+Nueva York desde arriba|ventanas|marino ultra ámbar
+Brooklyn|=|ladrillo ámbar cobalto cobalto acero ladrillo*.9
+San Francisco|niebla|rojo acero naranjo
+Castro Street|=|rojo amarillo verde eléctrico violeta fucsia
+Los Ángeles de noche|=|naranjo fucsia ultra ultra cobalto naranjo
+La Habana en un auto viejo|autos|turquesa coral amarillo
+Carnaval en Río|diagonal|verde amarillo fucsia
+Buenos Aires, dos de la mañana|=|celeste nada ámbar ámbar nada celeste*.9
+Cartagena con calor|deriva|amarillo fucsia celeste
+Machu Picchu|nube|bosque turquesa dorado
+Uyuni|espejo|celeste hielo naranjo
+Pasajes comprados|fugaz|eléctrico cobalto amarillo
+# Ustedes dos en calma | Movimientos lentos con colores profundos
+Todo lento|deriva|cobalto esmeralda uva
+Marea baja|marea|petróleo bosque cobre
+Humo de incienso|nube|uva petróleo cobre
+Aceite y agua|solape|petróleo whisky turquesa
+Tinta en el agua|nube|cobalto marino violeta
+Acuario oscuro|medusas|marino petróleo esmeralda violeta
+Lámpara de lava azul|burbujas|cobalto ultra turquesa
+Lámpara de lava verde|burbujas|bosque petróleo ácido
+Lámpara de lava roja|burbujas|uva sangre naranjo
+Reloj de arena|ascenso|tabaco ámbar petróleo
+Piedras calientes|brasas|tabaco brasa whisky
+Jardín zen|gota|musgo arena petróleo
+Campana tibetana|eco|dorado uva cobre
+Templo en silencio|velas|jade petróleo ámbar
+Respirar hondo, los dos|respirar|petróleo esmeralda turquesa
+Pulso tranquilo|latido|petróleo cobalto turquesa
+Viento entre cortinas|cinta|petróleo celeste cobre
+Sombra y cobre|luna|cobre petróleo whisky
+Sombra y jade|luna|jade uva turquesa
+Media luna azul|luna|eléctrico marino celeste
+Lluvia lejana|llovizna|marino bosque celeste
+Niebla violeta|niebla|violeta cobalto vino
+Niebla verde|niebla|esmeralda petróleo oliva
+Niebla de cobre|niebla|cobre brasa uva
+Río negro|marea|marino uva turquesa
+Río de cobre|marea|cobre tabaco dorado
+Terciopelo cobre|terciopelo|tabaco cobre ámbar
+Terciopelo ultravioleta|terciopelo|ultra sangre violeta
+Trenza de luz|tejido|cobalto cobre petróleo
+Trenza de jade|tejido|jade dorado bosque
+Hebra roja|hilo|marino petróleo rojo
+Hebra de oro|hilo|bosque petróleo dorado
+Hebra turquesa|tejido|uva sangre turquesa
+Vals de acero|vals|acero turquesa cobalto
+Vals de medianoche, los dos|vals|marino cobre ultra
+Vaivén de cobre|hamaca|cobre amarillo bosque
+Vaivén de jade|hamaca|jade cobalto petróleo
+Aurora tranquila|aurora|jade cobalto uva
+Aurora de cobre|aurora|cobre vino dorado
+Aurora de hielo|aurora|hielo cobalto turquesa
+Ronda de azules|ronda|turquesa cobalto ultra
+Ronda de tierra|ronda|tabaco oliva brasa
+Brisa de noche|hojas|marino petróleo cobre
+Ola de jade|marea|jade petróleo ácido
+Planeta que gira despacio|vapor|cobalto esmeralda cobre
+Sol que se apaga|=|amarillo naranjo brasa sangre uva marino
+Hasta mañana, compañero|hamaca|marino cobre uva
+"""
+
 BAJOS_500, GRUPOS_500, SUB_500, CON_BLANCO, DURACION = set(), [], {}, set(), {}
 _usos = {}
 _OSCUROS = {"Cielo de noche", "Ciudad de noche", "Mar y bosque de noche", "Lluvia de noche", "Lámparas", "Desvelo", "Para quedarse dormido", "Neón de noche",
-            "En penumbra", "Oscuras y elegantes"}
+            "En penumbra", "Oscuras y elegantes", "En la cama", "Motor y noche"}
 _DE_CASA = {"Pasta al dente, 9 minutos", "Huevo duro, 11 minutos", "Barrer con ganas", "Doblar ropa bailando"}      # no son de pieza: solo salen al buscar
-for _l in (LISTA_500 + LISTA_PIEZA).strip().splitlines():
+for _l in (LISTA_500 + LISTA_PIEZA + LISTA_DOS).strip().splitlines():
     if _l.startswith("#"):
         _grupo, _sub = _l[2:].split(" | ")
         GRUPOS_500.append(_grupo)
@@ -6404,10 +7450,13 @@ for _l in (LISTA_500 + LISTA_PIEZA).strip().splitlines():
         continue
     _nom, _mov, _ts = _l.split("|")
     _ts = _ts.split()
+    _de_dos = len(GRUPOS_500) > 43                                      # los grupos de LISTA_DOS
     _clave = "n_" + re.sub(r"[^a-z0-9]+", "_", _nom.lower().translate(str.maketrans("áéíóúüñ", "aeiouun")))
     assert _clave not in EFECTOS, _clave
-    _cols = _P(" ".join(_tinte(x) for x in _ts))
-    _nombres = [x.split("*")[0].replace("palo-rosa", "palo rosa") for x in _ts]
+    _cols = _P(" ".join(_tinte(x, _de_dos) for x in _ts))
+    if len(GRUPOS_500) > 7:                                            # menos los del día a día, que usan luz de verdad
+        _cols = [_avivar(x) for x in _cols]
+    _nombres = [_DICHO.get(x.split("*")[0], x.split("*")[0]) for x in _ts]
     AJUSTE_REC[_clave] = (100, 100)
     if _mov == "=":
         _k6 = _cols if len(_cols) == 6 else _cols + _cols[::-1]
@@ -6423,6 +7472,7 @@ for _l in (LISTA_500 + LISTA_PIEZA).strip().splitlines():
             _n = 0 if _mov in _FIJO_LUGAR else _usos.get(_mov, 0)
             _usos[_mov] = _usos.get(_mov, 0) + 1
             _esc, _desc = _Variante(_DICE[_mov][0], _cols, _n, _mov in _AL_REVES), _DICE[_mov][1]
+            _esc.iris = .3 if _de_dos else .2 if len(GRUPOS_500) > 7 and _mov not in _FIJO_LUGAR else 0.0
         _d = {x: _nombres[j % len(_nombres)] for j, x in enumerate("abcd")}
         _d.update({x.upper(): v.capitalize() for x, v in list(_d.items())})
         EFECTOS[_clave] = (_nom, "", _grupo, _desc.format(**_d).replace(" y índigo", " e índigo"), _cols, _esc, 0.08, False)
@@ -6439,7 +7489,1283 @@ for _l in (LISTA_500 + LISTA_PIEZA).strip().splitlines():
 GRUPOS_DIA, GRUPOS_PAREJA, GRUPOS_NOCHE = GRUPOS_500[:7], GRUPOS_500[7:15], GRUPOS_500[15:23]
 GRUPOS_POLOLEO = ["Fijas para dos", "Promesas", "Regalonear", "Coqueteo", "En penumbra", "Rojos y rosados", "Flores para ti", "A distancia"]
 GRUPOS_FIJAS = ["Dos colores", "Tres colores", "Pastel", "Oscuras y elegantes", "Neón quieto", "Cielos quietos", "Ciudades quietas", "Piedras y joyas", "Dulces y frutas"]
+GRUPOS_DOS = ['Los dos', 'Fijas con carácter', 'En la cama', 'Domingo de los dos', 'El bar de los dos', 'Orgullo', 'Ustedes dos en calma', 'Pantalla grande', 'Juegos y duelos', 'Entrenar juntos']
+GRUPOS_BACAN = ['Carretera', 'Neón nuestro', 'Fuego y metal', 'Concierto', 'Espacio para dos', 'Sur y montaña', 'Mar adentro', 'Poderes', 'Motor y noche', 'Selva y bestias', 'Viajes pendientes']
 GRUPOS_PIEZA = ["Pieza aesthetic", "En tu pieza", "Hipnóticas"]
+
+
+# NOVA-INI
+LISTA_NOVA = """
+# Los dos | Para quedar con la boca abierta | Colores que no paran, para mirar los dos
+Química pura R m3
+Big bang de a dos R h2
+Colisión de mundos C m4
+Tú fuego, yo rayo M d4
+Dos cometas y un testigo D c4
+El universo en la pieza P g1
+Corazones en estéreo E f2
+Adrenalina de a dos I d3
+Choque de planetas C b4
+Sincronizados F c2
+Nuestro propio show J l3
+Cielo partido en dos M a5
+Fuegos para ustedes G h2
+Explota el amor R f1
+Como en las películas J a4
+Pulso doble E m3
+Abrazo de galaxias B g4
+Doble hélice H c1
+Piel eléctrica H f4
+Noche en el multiverso J c3
+Los dos en órbita D g2
+Hipnotizados A a2
+Latidos de neón E c2
+Súper dúo M l2
+Infinito de a dos A b4
+Gravedad al revés I b1
+Cuando te miro P f2
+Fiebre de a dos K d1
+Marea de colores B b5
+Planeta para dos N b3
+Tormenta de besos L f4
+Todo o nada C d2
+El gran final G a1
+Imanes M g4
+Energía compartida F m4
+Vértigo rico I a2
+Fuera de este mundo P c5
+Dos héroes O l2
+Choque de miradas C f4
+Hasta las estrellas D j2
+# Bacán | Brutales | Las más potentes, hechas para presumir
+Hiperespacio I j2
+Supernova total R a3
+Volcán de neón G d1
+Reactor en crisis R c3
+Tormenta solar K d3
+Ciberataque O m1
+Motor cuántico I c1
+Ola de choque C b2
+Meteoros gigantes D d4
+Dragón de plasma K a2
+Furia verde M c5
+Láser en cadena O c4
+Agujero blanco N j2
+Trueno de colores R l2
+Colisionador C l1
+Máquina del tiempo J m2
+Nave en llamas D a1
+Planeta radioactivo B c5
+Tornado de neón I c2
+Ciudad invadida M m1
+Escudo de energía F b2
+Portal interdimensional I l3
+Bestia despierta E d1
+Espada de plasma H c4
+Invasión alienígena G c3
+Fusión nuclear R i3
+Alas de fuego F d2
+Ráfaga O d3
+Centro de la galaxia A g1
+Guerra de titanes M d2
+Choque térmico C d4
+Serpiente de luz D e4
+Cristal líquido B j3
+Combustión K d4
+Modo dios J i2
+Campo de fuerza H b1
+Cohete a Marte G d4
+Ruido eléctrico O g4
+Metal líquido B j1
+Última bala R m4
+# Fijas | Quietas, pero brutales | No se mueven y aun así se roban la pieza
+Arcoíris perfecto 012345 h1
+Miami fija 021430 a2
+Laguna de otro mundo 013104 b1
+Cartel de neón 041230 c1
+Atardecer con todo 210034 a1
+Tropical sin moverse 340214 b3
+Súper contraste 030303 d2
+Algodón y cielo 400014 f1
+Galaxia quieta 120342 g1
+Fuego y rayo 014410 d4
+Selva brillante 024130 e4
+Helados del mundo 012340 k2
+Gominolas 340120 h2
+Tres pares de neón 001122 c2
+Puertas del cielo 420024 j3
+Vitral 014231 h3
+Ácido y morado 010010 c5
+Cubo de colores 031420 m1
+Fogata cósmica 012012 d3
+Mar y mango 110033 b4
+Fucsia con lima 030030 m2
+Dos mitades de neón 000111 c2
+Corona de oro 041140 i1
+Reino azul 213312 j3
+Punch de frutas 102301 a3
+Pista recién prendida 203302 l3
+Espejo de rubí 041140 f4
+Carnaval congelado 420134 l1
+Espectro frío 012321 b2
+Espectro caliente 210123 d1
+Golosina ácida 203120 c5
+Fantasía 410230 e2
+Cometa de seda 340043 k3
+Retro de verdad 102201 k1
+Neón en los bordes 100001 m3
+Corazón de neón 201102 m3
+Semana en colores 135024 h1
+Oro y cobalto 010010 i2
+Rayo rosado 033330 j3
+Cielo de fiesta 314213 h3
+# Pololeo | Enamorados a todo color | Románticas, pero con vida
+Primer beso en cámara lenta B f1
+Corazón desbocado E f4
+Guata llena de mariposas L f3
+Declaración en el techo G f2
+Bailando pegados K f2
+Besos de colores L h2
+Luna de miel en Saturno P i3
+Amor eléctrico H f1
+Me vuelves loco I f4
+Cita en las nubes B k2
+Cada beso, un color E h2
+Nos encontramos C f1
+Nuestra aurora P e2
+Cosquillas de luz D k3
+Te veo y brillo R f3
+Serenata de neón A c1
+Promesa bajo fuegos G a4
+El cielo en tu cuarto P g2
+Enamorarse de nuevo Q f2
+Perdidos en tus ojos N b1
+Latido compartido E a4
+Amor de otro planeta J f1
+Chispas entre los dos G f4
+Vals de galaxias F g2
+Ríos de miel B i1
+Miradas que chocan M f1
+Aniversario de colores J h2
+Pasión líquida B f4
+Caricia de arcoíris A k2
+Aquí y ahora Q a5
+Rosas de neón K f1
+Suspiro largo Q k3
+Secretos de colores L g4
+Tu nombre en luces O f1
+Encuentro en la pista C a2
+Dulce vértigo I f1
+Noche de los dos N f4
+Ternura eléctrica H k3
+Dos almas, mil colores F h3
+Para siempre jamás A f1
+# Pieza | Pieza del futuro | Tu pieza como nunca la viste
+Techo de galaxias P c2
+Pieza líquida B c1
+Habitación holograma H c2
+Cápsula espacial D b2
+Paredes de aurora P e3
+Techo vivo K h3
+Cuarto de espejos F c1
+Pieza bajo el mar B b1
+Cama en órbita D j3
+Cuarto dimensional J c2
+Pieza de cristal A j1
+Nube privada K k1
+Pecera gigante L b5
+Lámpara imposible N c1
+Dormitorio en Neptuno P b2
+Rincón de neón H m3
+Cuarto de los deseos L k2
+Pieza que respira Q b4
+Museo de luz Q c4
+Techo de arcoíris A h3
+Cuarto secreto N g4
+Pieza de videoclip O a2
+Techo de fuego K d2
+Cuarto de algodón B k1
+Pieza que piensa J b4
+Salón de los espejos F i3
+Laboratorio H e1
+Invernadero lunar P e1
+Pieza retrofuturista A k1
+Sueño en colores Q h3
+Terrario L e4
+Cuarto zen del futuro Q e3
+Techo con vida propia J h3
+Túnel de luz I b2
+Cubo de luz O b4
+Pieza en Tokio H c3
+Pieza en Ibiza K b4
+Pieza en Saturno N i2
+Bosque de cristal L e3
+Velador cósmico D k1
+# Gamer | Partida legendaria | Para jugar con toda la pieza encendida
+Subiste de nivel R l1
+Combo infinito O c1
+Invocación I c5
+Rayo final C c4
+Ultimate lista R c2
+Zona de guerra M d1
+Cofre abierto G i1
+Speedrun O l3
+Jefe de tres cabezas J d3
+Modo hardcore E d2
+Pixel fiesta O l1
+Nave contra nave M c4
+Sobrecarga de maná R b1
+Teclado infinito A c2
+Mundo abierto B e4
+Victoria magistral G i2
+Escape del laberinto N c3
+Duelo de magos C c5
+Mundo de lava K a1
+Mundo de hielo P j3
+Nivel secreto F m1
+Velocidad máxima D m1
+Última vida E m4
+Nivel submarino L b2
+Cazarrecompensas M i3
+Evento mundial J h1
+Tira RGB infinita A l1
+Racha de diez O d4
+Hechizo legendario I i3
+Setup de campeonato H m1
+Batalla real M l3
+Arma cargada R m1
+Respawn N m1
+Mapa de neón K c3
+Final boss rush J m3
+Doble salto C l3
+Escuadrón D l2
+Código trampa H l1
+Dimensión pixel F l1
+Cuenta regresiva gamer O m4
+# Noche | Noche eléctrica | De noche, con colores profundos
+Medianoche líquida B g1
+Luna de neón N g1
+Cielo que respira Q g2
+Meteoros de medianoche D g1
+Ciudad soñada K g4
+Aurora de medianoche P e4
+Lluvia de estrellas fugaces L g2
+Noche ultravioleta H g1
+Insomnio hermoso A g4
+Ovni sobre la casa N c2
+Tormenta ultravioleta R g1
+Noche en la Antártica P j1
+Sueño profundo, colores vivos Q g3
+Relámpago violeta C g1
+Luciérnagas de neón L c5
+Eclipse de medianoche N d1
+Ballena entre estrellas B g2
+Rascacielos dormidos O g1
+Búho de cristal F g3
+Planeta nocturno P g3
+Callejón de neón H c5
+Noche de planetas D g3
+Cielo del desierto K g3
+Nocturno en azul y fuego M g3
+Madrugada cósmica J g1
+Constelaciones que giran F g1
+Pulso de la ciudad E g4
+Fuegos a medianoche G g4
+Agujero de luz I g1
+Mar de medianoche B g3
+Sombras de colores N b4
+Vigilia K g1
+Sonámbulo Q g4
+Espejismo nocturno A g3
+Lluvia ultravioleta L g1
+Tren nocturno a la luna D g4
+Corazón nocturno E g1
+Última estrella Q j3
+Luces del norte P b1
+Noche sin fondo N g2
+# Atardecer | Cielos imposibles | Atardeceres que no existen en la Tierra
+Atardecer en otro planeta P a1
+Sol derretido B a1
+Dos soles que caen C i1
+Cielo incendiado K a3
+Atardecer de neón A a1
+Último sol de verano N a3
+Horizonte morado Q a4
+Nubes de fuego P d3
+Sol de mandarina K i1
+Cielo de sandía B a4
+Crepúsculo eléctrico H a2
+Sol contra luna M a1
+Atardecer en Malibú Q a1
+Hora mágica A i1
+Cielo de acuarela B k3
+Rayos entre nubes L a3
+Sol rojo, mar azul M d3
+Atardecer salvaje J a1
+Hora dorada líquida B i3
+Crepúsculo en Venus P i1
+Mil atardeceres J a3
+Cielo de papaya Q a2
+Horizonte en llamas C a1
+El sol se esconde N i1
+Atardecer sobre Tokio K k2
+Ocaso de rubí Q f4
+Cielo partido M a2
+Tarde de fuego F a3
+Nubes rosadas y lila P k3
+Sol que late E i1
+Verano infinito A a3
+Arrebol K a4
+Arrebol sobre el mar M b4
+Último rayo verde N e4
+Cielo bicolor M k1
+Atardecer en espejo F a1
+Horizonte vivo L a1
+Ocaso en la azotea D a4
+Polvo de sol L i1
+Brasas en el cielo K i3
+# Tranquilas | Hipnosis suave | Lentas, pero imposibles de dejar de mirar
+Río de colores B b2
+Medusa gigante Q b1
+Nubes de algodón B f2
+Aurora en calma P b3
+Respiración del océano Q b2
+Aceite en el agua K b1
+Jardín flotante L e1
+Pétalos de luz L k3
+Marea de jade B e3
+Espuma de estrellas K j1
+Seda de colores A k3
+Corriente cálida B a5
+Lago espejo F j3
+Globo aerostático Q a3
+Bosque hechizado P b4
+Burbujas lentas L k1
+Sol en cámara lenta N a5
+Flotar K b2
+Nieve de colores L j3
+Humo de arcoíris B h3
+Piscina al atardecer P b5
+Planeador D k2
+Cristal de agua A b2
+Musgo mágico K e1
+Brisa de neón P c1
+Abanico de seda F k1
+Meditación cósmica Q g1
+Paz en Saturno N k1
+Arena que brilla L i2
+Agua de vidrio H j1
+Tarde flotante Q k2
+Campos de lavanda P k1
+Corales dormidos B b3
+Giro lento A e2
+Luz de miel Q i1
+Cometa dormilón D j1
+Laguna rosada K f3
+Viento de colores A h1
+Ondas de paz F b1
+Sueño tibio P k2
+# Locas | Sin frenos | Las más rápidas y exageradas
+Locura absoluta J l1
+Electroshock O j2
+Licuadora I l1
+Explosión de dulces G h3
+Carnaval espacial J m1
+Trampolín C l2
+Fuegos sin parar G l1
+Montaña rusa I m2
+Circo en llamas M l1
+Batalla de confeti L l1
+Robot descompuesto O m2
+Tormenta de neón R c1
+Ping pong cósmico C c1
+Corazón a dos mil E l2
+Torbellino I h3
+Caos hermoso K l1
+Delirio F l3
+Fiesta en Júpiter J a2
+Remolino ácido I c3
+Cortocircuito total O c3
+Lluvia de caramelos L h1
+Centrífuga I l2
+Guerra de globos M h3
+Súper rebote C m2
+Zoológico de neón O h2
+Cometas locos D l1
+Sacudón R l3
+Arcoíris en esteroides A l2
+Terremoto de colores R h3
+Espejos locos F l2
+Delirio tropical K m2
+Choques sin parar C m3
+Ametralladora de colores O m3
+Patines de fuego D d3
+Volantín cortado L m2
+Turbulencia K m1
+Rompecabezas F m2
+Máquina de chicles G m2
+Salto mortal I m3
+Todo a la vez J m4
+# Música | Pegadas al ritmo | Se mueven con cada golpe de la canción
+Bombo de neón E c1
+Ola de bajo B c2
+Golpe y explosión C m1
+Ecualizador vivo O h1
+Coro en colores A h2
+Beat de fuego K a5
+Vórtice de la pista I c4
+Guerra de DJs M c1
+Cometas al ritmo D h2
+Espejo del beat F c3
+Aurora con bajo P j2
+Rebote de colores L h3
+Drop gigante R a2
+Pista holograma H m2
+Canción en cuatro actos J l2
+Reggaetón de neón O f2
+Rock en llamas M a3
+Techno azul H g2
+Pop de colores A f2
+Cumbia galáctica D e1
+Salsa de fuego K i2
+Trap violeta N g3
+House tropical P a2
+Synth infinito A f3
+Corazón bombo E f1
+Fuegos con la música G h1
+Batucada O e4
+Balada de aurora Q f1
+Drum de neón C c2
+Ópera cósmica P g4
+Karaoke brutal J a5
+Guitarra eléctrica D d1
+Saltos en la pista C h1
+Latido del DJ E m1
+Rave bajo el agua L b1
+Escenario en llamas K b3
+Espejo disco F h1
+Bajo profundo N m3
+Remix I m1
+La última canción Q i2
+# Playa | Playa de otro planeta | Mar, sol y noches de otro mundo
+Ola de neón B b4
+Arrecife eléctrico K b5
+Surf en Saturno D b3
+Caribe líquido B e1
+Playa con tres lunas N b5
+Mar que late E b4
+Medusas de neón L b3
+Tormenta tropical viva R b4
+Atardecer caribeño K c1
+Fuegos en la playa G b3
+Delfines de luz D b5
+Choque de olas C b1
+Laguna turquesa Q b3
+Fiesta en la arena J b1
+Sirenas H b2
+Isla de fuego M b3
+Peces de colores L b4
+Coral infinito A b1
+Corriente del Golfo P a3
+Volcán y mar M a4
+Coctel tropical B m2
+Bahía que brilla L e2
+Sol de Copacabana K e4
+Palmeras de neón F e4
+Playa de noche viva P a4
+Zambullida C b3
+Espuma de colores A b3
+Ibiza a las seis Q b5
+Acuario sin fondo B e2
+Surfista de plata D b1
+Mar de lava M i1
+Remolino marino I b5
+Pulpo arcoíris F b4
+Ola gigante C b5
+Catamarán Q e1
+Verano en loop J b3
+Tiki de neón O b3
+Espejismo en el mar A b5
+Islas flotantes P a5
+Marea bioluminiscente L j1
+# Amigos | La previa | Para que lleguen y digan guau
+Llegó la gente J b2
+Ronda de shots O a3
+Brindis gigante G i3
+Pista en el living K c2
+Todos a bailar C a3
+Selfie grupal H h2
+Cumpleaños épico G l2
+Piñata R h1
+Karaoke de colores A c4
+Juego de la botella I a3
+Barra libre B a3
+Verdad o reto N c4
+La foto del recuerdo F a5
+Se armó R a5
+Chelas y neón H b4
+Los de siempre Q h2
+Fiesta en la terraza P i2
+Amanecida J i1
+Batalla de baile M c2
+Choque de vasos C i3
+Conga D h3
+Tragos de colores L a2
+Once con onda K k3
+Noche de cartas O i3
+Carrete cósmico J c1
+Hielo y luces H j2
+Historia para contar Q c2
+Risas sin control L c2
+DJ invitado O c2
+Asado eléctrico K c4
+Fondas P l2
+Dieciocho G l3
+Año nuevo en la pieza G j2
+Halloween de a varios N e2
+Mundial con amigos M e4
+Pool party B j2
+Fiesta de espuma L j2
+After en colores A g2
+Último en irse Q i3
+Despedida con todo R c4
+"""
+# ======================================================================
+#  NOVA: 5 colores vivos por luz y movimientos grandes, en todas las pestañas
+# ======================================================================
+_nl = lambda c, f: _lv(c, .5 + .5 * max(0.0, f))          # nunca se va a negro: la pieza sigue llena de color
+
+
+def nx_prisma(c, k, s):
+    return _nl(_fila(c, k * .62 + s * .42 + .9 * math.sin(s * .21)), .5 + .5 * _on(s, 3.4, k * .21) ** 1.4)
+
+
+def nx_liquido(c, k, s):
+    v = 2.6 * _ru(3, k * .42 + s * .23) + 2.6 * _ru(8, k * .6 - s * .31) + s * .12
+    return _nl(_fila(c, v), .38 + .62 * _ru(5, k * .8 + s * .55) ** 1.1)
+
+
+def nx_choque(c, k, s):
+    n, f = divmod(s, 4.2)
+    n, a, b, z = int(n), c(int(n)), c(int(n) + 1), c(int(n) + 2)
+    x = 2.9 * min(1, f / 1.5) ** 1.6
+    d = min(k, 5 - k)
+    if f < 1.5:
+        return _nl(a if k < 3 else b, .12 + .88 * _ga(d - x, .75))
+    g = f - 1.5
+    golpe = _ga(abs(k - 2.5) - g * 4.2, .9) * math.exp(-g * .55)
+    return _nl(_mx(z, a if k < 3 else b, suave(g / 2.4)), .16 + .84 * max(golpe, math.exp(-g * 1.5)))
+
+
+def nx_cometas(c, k, s):
+    col = _nl(c(3), .22)
+    for j, (v, des) in enumerate(((1.25, 0), (-.95, 2.3), (.7, 4.1))):
+        x = (s * v + des) % 6
+        d = (x - k) % 6 if v > 0 else (k - x) % 6
+        f = math.exp(-d * .95) if d < 5.4 else suave(1 - (6 - d) / .6)
+        col = _mx(col, _fila(c, j + s / 13), f)
+    return col
+
+
+def nx_corazon(c, k, s):
+    n, f = divmod(s, 1.7)
+    p = math.exp(-((f - .18) / .1) ** 2) + .75 * math.exp(-((f - .5) / .14) ** 2)
+    d = _FONDO[k] * .05
+    p = max(p, math.exp(-max(0, f - .5 - d) * 2.1) * (f > .5) * .8)
+    return _nl(_mx(c(int(n) + k // 2), c(int(n) + 1), suave((f - .9) / .8)), .2 + .8 * min(1, p))
+
+
+def nx_caleido(c, k, s):
+    m, giro = min(k, 5 - k), s * .5
+    v = 1.5 * math.sin(giro + m * 1.3) + 1.2 * math.sin(giro * .63 - m * 2.1) + s * .28
+    return _nl(_fila(c, v + (m % 2) * 1.5), .45 + .55 * _on(s, 2.6, m * .33))
+
+
+def nx_fuegos(c, k, s):
+    n, f = divmod(s, 3.6)
+    n = int(n)
+    cae, col = 6 * _az(n, 2) - .5, c(n)
+    if f < .9:
+        return _nl(_mx(c(n + 3), (1, 0, 0), .5 * f), .12 + .75 * _ga(_aro(k, cae - 3 + 3 * f / .9), .55) * f)
+    g = f - .9
+    onda = min(1, math.exp(-max(0, g - _aro(k, cae) * .13) * 1.25)) * (g > _aro(k, cae) * .13)
+    chispa = .55 * (_az(k, int(s * 7), n) > .7) * math.exp(-g * .9)
+    return _nl(_mx(col, c(n + 1 + k % 3), suave(g / 1.3)), .1 + .9 * max(onda, chispa))
+
+
+def nx_holo(c, k, s):
+    par = k % 2
+    x = s * .5 + par * 2.5 + .35 * math.sin(s * 1.7 + k)
+    return _nl(_fila(c, x), .4 + .6 * (.5 + .5 * math.sin(s * 2.1 + par * math.pi + k * .3)) ** .8)
+
+
+def nx_vortice(c, k, s):
+    n, f = divmod(s, 9)
+    giro = 14 * suave(f / 9) ** 1.4 + n * 14
+    d = (k - giro) % 6
+    col = _fila(c, d * .83 + s / 9)
+    return _nl(col, .15 + .85 * max(math.exp(-d * .5), _ga(f - 8.5, .55)))
+
+
+def nx_viaje(c, k, s):
+    n, f = divmod(s, 7)
+    e, n = int(n) % 4, int(n)
+    if e == 0:
+        col, l = _fila(c, k * .5 + s * .5), .4 + .6 * _ga(_aro(k, s * 1.6), 1.1)
+    elif e == 1:
+        col, l = c(n + (k > 2) * 2), .35 + .65 * (_on(s, 1.75) if k > 2 else 1 - _on(s, 1.75))
+    elif e == 2:
+        col, l = c(n + min(k, 5 - k)), .3 + .7 * _ga(abs(k - 2.5) - 3 * (f * .6 % 1), .8)
+    else:
+        col, l = _fila(c, s * .9), .55 + .45 * _on(s, 2.3)
+    borde = min(1, f / .7, (7 - f) / .5)
+    return _nl(col, l * (.35 + .65 * suave(borde)))
+
+
+def nx_plasma(c, k, s):
+    v = math.sin(k * 1.1 + s * .8) + math.sin(k * .7 - s * .53) + math.sin(s * .37 + math.sin(k + s * .2) * 1.6)
+    return _nl(_fila(c, 2.5 + v * 1.15 + s * .1), .5 + .5 * _on(v, 2.2))
+
+
+def nx_gotas(c, k, s):
+    col, luz = c(4), .16
+    for n in range(int(s / .95) - 4, int(s / .95) + 1):
+        e = s - n * .95
+        x, r = 6 * _az(n, 11), e * 2.1
+        f = _ga(_aro(k, x) - r * .6, .65) * math.exp(-e * .75) * suave(e / .12) if e >= 0 else 0
+        col, luz = _mx(col, c(n % 4), min(1, f * 1.6)), max(luz, f)
+    return _nl(col, .16 + .84 * min(1, luz * 1.15))
+
+
+def nx_batalla(c, k, s):
+    f = 2.5 + 2.1 * math.sin(s * .55) + 1.1 * math.sin(s * 1.37 + 1)
+    lado = 1 / (1 + math.exp(-(k - f) * 3.2))
+    col = _mx(_fila(c, s / 11), _fila(c, s / 11 + 2), lado)
+    return _nl(_mx(col, _fila(c, s / 11 + 4), _ga(k - f, .5)), .5 + .5 * max(_ga(k - f, .8), _on(s, 1.3 if k < f else 1.7, k * .3)))
+
+
+def nx_eclipse(c, k, s):
+    n, f = divmod(s, 11)
+    x = -2.2 + 10 * f / 11
+    d = k - x
+    base = _fila(c, k * .35 + s * .2)
+    return _nl(_mx(base, _fila(c, 3 + s / 11), max(_ga(d - 1.25, .55), _ga(d + 1.25, .55))), .07 + .93 * min(1, (abs(d) / 1.25) ** 3))
+
+
+def nx_escalera(c, k, s):
+    n, f = divmod(s, .62)
+    n = int(n)
+    v, p = divmod(n, 8)
+    orden = ((0, 1, 2, 3, 4, 5), (2, 1, 0, 0, 1, 2), (0, 3, 1, 4, 2, 5), (0, 1, 0, 1, 0, 1))[v % 4][k]
+    on = (p % 6 >= orden) if v % 4 == 0 else (p % 3 == orden) if v % 4 == 1 else (p % 6 == orden or (p + 3) % 6 == orden) if v % 4 == 2 else (p % 2 == orden)
+    return _nl(c(v + (p if v % 2 else orden)), (.3 + .7 * math.exp(-f * 1.1) if on else .1))
+
+
+def nx_aurora(c, k, s):
+    a, b = _ru(1, k * .5 + s * .34), _ru(7, k * .85 - s * .46)
+    return _nl(_mx(_fila(c, a * 3 + s * .09), c(3 + int(s / 17)), suave(b * 1.8 - .6)), .3 + .7 * suave(.25 + .9 * max(a, b) * (.7 + .3 * math.sin(s * 1.1 + k))))
+
+
+def nx_relevo(c, k, s):
+    n, f = divmod(s / 5 + (5 - _FONDO[k] * 1.5 - k * .3) * .06, 1)
+    return _nl(_mx(c(int(n)), c(int(n) + 1), suave((f - .45) / .4)), .62 + .38 * _on(s, 5, k * .12))
+
+
+def nx_estallido(c, k, s):
+    n, f = divmod(s, 5.4)
+    n = int(n)
+    if f < 3:
+        p = f / 3
+        return _nl(_fila(c, n + k * .55 + p * 1.2), .12 + .62 * p * (.55 + .45 * math.sin(f * (3 + 3 * p) + k * 2.1)))
+    g = f - 3
+    return _nl(_fila(c, n + 2 + k * .7 + g * .9), .14 + .86 * math.exp(-g * .85))
+
+
+NOVAS = {   # letra -> (nombre del movimiento, función, cómo se cuenta, ánimos en que sirve al inventar)
+    "A": ("Prisma", nx_prisma, "El arcoíris propio de esta luz corre por el techo", "Relajo Noche Amigos"),
+    "B": ("Líquido", nx_liquido, "Colores líquidos que se mezclan y nunca se repiten", "Relajo Noche Romántica"),
+    "C": ("Choque", nx_choque, "Dos luces corren desde las puntas, chocan y explotan al medio", "Loca Gamer"),
+    "D": ("Tres cometas", nx_cometas, "Tres cometas se persiguen en sentidos distintos", "Amigos Gamer Noche"),
+    "E": ("Latido de colores", nx_corazon, "Late como corazón y cambia de color en cada latido", "Romántica Amigos"),
+    "F": ("Espejo mágico", nx_caleido, "Un caleidoscopio: los dos lados se doblan como espejo", "Amigos Noche Loca"),
+    "G": ("Fuegos artificiales", nx_fuegos, "Sube un cohete y revienta en chispas, cada vez en otra parte", "Loca Amigos"),
+    "H": ("Holograma", nx_holo, "Focos intercalados que brillan como un holograma", "Gamer Noche"),
+    "I": ("Vórtice", nx_vortice, "Gira cada vez más rápido hasta encender toda la pieza", "Loca Gamer"),
+    "J": ("Viaje", nx_viaje, "Cuatro movimientos distintos, uno detrás de otro", "Amigos Loca Gamer"),
+    "K": ("Plasma", nx_plasma, "Plasma que ondula con todos los colores a la vez", "Relajo Amigos Noche"),
+    "L": ("Gotas de color", nx_gotas, "Cada gota cae con otro color y abre una onda", "Relajo Romántica Noche"),
+    "M": ("Guerra de colores", nx_batalla, "Dos colores pelean por el techo y la frontera se enciende", "Loca Gamer Amigos"),
+    "N": ("Eclipse total", nx_eclipse, "Una sombra cruza el techo con el borde encendido", "Noche Relajo"),
+    "O": ("Escalera", nx_escalera, "Figuras de focos que cambian de dibujo a cada rato", "Loca Gamer"),
+    "P": ("Aurora viva", nx_aurora, "Cortinas de aurora que ondulan y cambian de color", "Relajo Romántica Noche"),
+    "Q": ("Relevo lento", nx_relevo, "Cada color llega desde el fondo y tapa al anterior", "Romántica Relajo"),
+    "R": ("Estallido", nx_estallido, "Se carga, tiembla y revienta en todos los colores", "Loca Amigos Gamer"),
+}
+PAL_NOVA = dict(x.split(" ", 1) for x in """a1 ff0040 ff7a00 ffe000 ff00a0 7a00ff
+a2 ff3d00 ff0080 8000ff 2a00ff ffb000
+a3 ffcc00 ff5a00 ff0055 a000ff 00c8ff
+a4 ff8a00 ff2060 c000ff 3050ff ffd24a
+a5 ff5030 ffb000 ff2aa0 5020ff 20d0ff
+b1 00ffd0 0080ff 3000ff a000ff 00ff80
+b2 00e0ff 0040ff 00ffa0 8000ff ffffff
+b3 00ffa0 00b0ff 0030ff ffe060 ff6040
+b4 20ffe0 00a0ff ff4080 ffb020 4020ff
+b5 0060ff 00ffe0 fff04a ff5a5a 7030ff
+c1 ff00c8 00e5ff 7a00ff fff200 00ff85
+c2 ff0066 00ffcc 2200ff ffaa00 cc00ff
+c3 39ff14 ff00ff 00ffff ff3c00 3a00ff
+c4 ff1e00 00c2ff ffffff 7a00ff ffd000
+c5 b4ff00 8a00ff 00ffd5 ff0090 1030ff
+d1 ff0000 ff5a00 ffb400 ff0050 6a00ff
+d2 ff2400 ffd000 ff7a00 e0002a 0040ff
+d3 ff0030 ff9000 2000ff ff00b0 ffe600
+d4 ff4a00 00b4ff ff0048 ffc400 2a10ff
+e1 00ff6a 00c8a0 b4ff00 0080ff ffd400
+e2 00ff90 8a00ff 00c0ff d0ff30 ff40a0
+e3 30ff60 00ffd8 0060ff c040ff ffffff
+e4 7aff00 00d050 ffc800 00d0ff ff5000
+f1 ff2070 ff7ab0 ffb070 a040ff 3060ff
+f2 ff0038 ff4a8a 8a30ff ff9a50 ff00a8
+f3 ff5a7a ffc070 c060ff 50a0ff ff2a50
+f4 f00040 ff3a20 ff8a30 9a10f0 2a40ff
+g1 2000ff 6a00ff c800ff ff0090 00a0ff
+g2 0a20ff 00a0ff 7a30ff ff5ac0 ffffff
+g3 1800f0 4a00ff 00e0c0 ff9a30 b000ff
+g4 3a00ff ff0060 0090ff ffb050 8a00ff
+h1 ff0000 ff8000 ffee00 00d030 0050ff 9000ff
+h2 ff0080 ffb000 40ff60 00c0ff 9030ff
+h3 ff3b3b ffd93b 3bff8f 3bb8ff b03bff
+i1 ffb000 ff6a00 ffe27a ff3020 a03cff
+i2 ffd040 1030ff ff8a10 00c0ff ffffff
+i3 ffc000 8a00ff ff3a00 ffe890 ff0070
+j1 ffffff a0e0ff 3080ff 00ffe0 8a60ff
+j2 ffffff ff0050 3000ff 00e0ff ffcc00
+j3 c8f0ff 0070ff 5000ff ff70d0 00ffc0
+k1 ff6ad5 c774e8 ad8cff 8795e8 94d0ff
+k2 ff9ac8 ffd08a a0ffc8 8ac8ff d0a0ff
+k3 ffa07a ff70a0 a080ff 60c0ff ffe0a0
+l1 ff4000 ffe000 00ff40 00ffff ff00ff
+l2 ff0000 ffffff 0050ff ffe000 ff00aa
+l3 ff8000 00ff88 4000ff ff0080 00d0ff
+m1 00ff40 101cff ff0040 ffe000 00ffff
+m2 ff5500 5500ff 00ffbb ff0099 ffee00
+m3 ff0000 1000ff ff00d0 00ffff ff7000
+m4 00c8ff ff6a00 0030ff ffd000 ff0060""".splitlines())
+
+
+class _NovaRitmo(_Variante):           # el mismo movimiento, pero cada paso cae con la música
+    def __call__(self, i, t):
+        n, dt, p = OIDO.pulso()
+        if dt > 4 or p <= 0:                                             # sin música: sigue solo, más tranquilo
+            return super().__call__(i, t * .7)
+        f = min(1.0, dt / p)
+        c = super().__call__(i, (n + 1 - (1 - f) ** 2.2) * .78)
+        g = .42 + .58 * math.exp(-dt * 3.2) * (.55 + .45 * min(1.0, OIDO.energia * 1.4)) + .25 * OIDO.energia
+        return tuple(int(min(255, v * min(1.15, g))) for v in c)
+
+
+GRUPO_NOVA, SUB_NOVA = {}, {}
+for _l in LISTA_NOVA.strip().splitlines():
+    if _l.startswith("#"):
+        _pest, _grupo, _sub = _l[2:].split(" | ")
+        GRUPO_NOVA[_pest] = _grupo
+        SUB_NOVA[_grupo] = _sub
+        continue
+    _nom, _m, _p = _l.rsplit(" ", 2)
+    _clave = "x_" + re.sub(r"[^a-z0-9]+", "_", _nom.lower().translate(str.maketrans("áéíóúüñ", "aeiouun")))
+    assert _clave not in EFECTOS, _clave
+    _cols = _P(" ".join(PAL_NOVA[_p].split()))
+    AJUSTE_REC[_clave] = (100, 100)
+    if _m.isdigit():
+        _k6 = [_cols[int(x)] for x in _m]
+        EFECTOS[_clave] = (_nom, "", _grupo, f"Quieta, con {len(set(_m))} colores a la vez", _k6, hacer_fijo("012345", _k6), 0.3, False)
+        COREO_DE[_clave] = ["012345", 0, 0, [list(c) for c in _k6]]
+        FIJOS.add(_clave)
+        continue
+    _n = len(EFECTOS)
+    _cl = _NovaRitmo if _pest == "Música" else _Variante
+    _e = _cl(NOVAS[_m][1], _cols, _n)
+    _e.vel, _e.iris = (1, .86, 1.14, .94)[_n % 4] * (.55 if _pest == "Tranquilas" else 1.25 if _pest == "Locas" else 1), .16
+    EFECTOS[_clave] = (_nom, "", _grupo, NOVAS[_m][2] + (", al ritmo de la música" if _pest == "Música" else ""), _cols, _e, 0.06, _pest == "Música")
+    CON_SOMBRA.add(_clave)
+
+for _l, (_nom, _fn, _d, _an) in NOVAS.items():          # y sirven para inventar
+    CLASE_VIVA[_nom] = (lambda f: lambda pal: _Variante(f, pal))(_fn)
+    for _a in _an.split():
+        ANIMOS[_a].append(_nom)
+# NOVA-FIN
+# ======================================================================
+#  CÓMODAS: para estar en la pieza.  Pocos colores, puros, muy lentas, y con luz blanca de verdad donde hace falta ver.
+#  El nombre dice lo que se ve: qué color, dónde está y qué hace.
+# ======================================================================
+CALMA = {}                                # clave -> cuánto más lento va
+_CQ = {n: _tono(h) for n, h in (x.split(":") for x in """dorado:ffae00 ámbar:ff8a00 naranjo:ff6400 coral:ff4030 rojo:ff0c0c durazno:ff8a48 frambuesa:ff0058 fucsia:ff0098
+rosado:ff3c90 magenta:e400ff morado:9400ff violeta:5c1cff azul:0030ff cobalto:0068ff celeste:20a8ff agua:00e0ff turquesa:00ffc8 menta:38ff9c verde:00ff48 lima:a4ff00""".split())}
+_CQ.update({"luz de velador": (255, 147, 44), "luz cálida": (255, 169, 87), "luz clara": (255, 209, 163), "luz de día": (255, 236, 224)})
+_ES_LUZ = ("luz de velador", "luz cálida", "luz clara", "luz de día")
+_CER = (1.0, .5, 0.0, 0.0, .5, 1.0)      # qué tan cerca de la puerta está cada foco
+
+
+def cq_cerca(c, k, s):                   # cerca un color firme; el fondo respira otro
+    return _lv(_mx(c(1), c(0), suave(_CER[k] * 1.6)), 1 - (.09 * _on(s, 26) if _CER[k] < 1 else 0))
+
+
+def cq_util(c, k, s):                    # cuatro focos de luz firme y el fondo de color, que cambia apenas
+    return c(0) if _CER[k] > 0 else _mx(c(1), c(2), suave(_on(s, 64, .12 * _lado(k))))
+
+
+def cq_pantalla(c, k, s):                # fondo fuerte detrás de la pantalla, los lados más bajos
+    return _lv(_mx(c(0), c(1), suave(_on(s, 70, .2 * _lado(k)))), (.93, .8, .7)[int(2 - _FONDO[k])] if k < 6 else 1)
+
+
+def cq_lados(c, k, s):                   # un color a cada lado; la línea del medio se corre de a poco
+    x = 2.5 + 1.6 * math.sin(s * 2 * math.pi / 75)
+    return _mx(c(0), c(1), suave((k - x) / 2.2 + .5))
+
+
+def cq_marea(c, k, s):                   # un color avanza desde el fondo y se devuelve
+    return _mx(c(0), c(1), suave(_FONDO[k] / 2 * 1.05 + .85 * _on(s + 12, 80) - .25))
+
+
+def cq_vuelta(c, k, s):                  # los colores dan la vuelta a la pieza
+    return _fila(c, k * len(_CV3) / 6 + s / 24)
+
+
+def cq_deriva(c, k, s):                  # cada foco flota entre los tres, a su ritmo
+    return _fila(c, 3 * _ru(k, s / 34) + s / 70)
+
+
+def cq_cambia(c, k, s):                  # toda la pieza pasa de un color al siguiente; el fondo llega primero
+    return _fila(c, s / 32 + _FONDO[k] * .16)
+
+
+def cq_tonos(c, k, s):                   # un color con sus tonos vecinos
+    return _mx(c(1), _mx(c(0), c(2), _ru(k + 3, s / 24)), .75 * _on(s, 48, k * .17))
+
+
+_CV3 = (0, 1, 2)
+_CM = {"cerca": (cq_cerca, "{A} cerca y {b} al fondo, que respira muy lento"), "util": (cq_util, "{A} en cuatro focos para ver bien; al fondo, {b} que pasa a {c}"),
+       "pantalla": (cq_pantalla, "{A} detrás de la pantalla, y en más de un minuto pasa a {b}"), "lados": (cq_lados, "{A} a un lado y {b} al otro; la línea se corre muy lento"),
+       "marea": (cq_marea, "{B} llega desde el fondo sobre {a}, y se devuelve"), "vuelta": (cq_vuelta, "{A}, {b} y {c} dan la vuelta por la pieza en más de un minuto"),
+       "deriva": (cq_deriva, "Cada foco flota entre {a}, {b} y {c}"), "cambia": (cq_cambia, "Toda la pieza pasa de {a} a {b} y a {c}, medio minuto en cada uno"),
+       "tonos": (cq_tonos, "{B} que va y viene entre sus tonos vecinos")}
+GRUPOS_COMODAS, SUB_COMODAS = [], {}
+
+
+def _comoda(grupo, nom, mov, cols, clave=None):
+    clave = clave or "q_" + re.sub(r"[^a-z0-9]+", "_", nom.lower().translate(str.maketrans("áéíóúüñ", "aeiouun")))
+    if clave in EFECTOS:
+        return
+    pal = [_CQ[x] for x in cols]
+    d = {x: cols[j % len(cols)] for j, x in enumerate("abc")}
+    d.update({x.upper(): v[0].upper() + v[1:] for x, v in list(d.items())})
+    AJUSTE_REC[clave] = (100, 100)
+    if mov == "=":
+        k6 = pal if len(pal) == 6 else pal + pal[::-1]
+        u = list(dict.fromkeys(cols))
+        EFECTOS[clave] = (nom, "", grupo, "Quieta. " + (f"{d['A']} cerca, {cols[1]} al medio y {cols[2]} al fondo" if len(cols) == 3 and len(u) == 3 else (u[0][0].upper() + u[0][1:]) + " con " + u[1] if len(u) == 2 else "Un solo color, parejo"),
+                          k6, hacer_fijo("012345", k6), 0.3, False)
+        COREO_DE[clave] = ["012345", 0, 0, [list(x) for x in k6]]
+        FIJOS.add(clave)
+        return
+    if mov.startswith("duerme"):
+        n = int(mov[6:])
+        e, txt = _Escena(_duerme(n), pal), f"Baja sola durante {n} minutos, de {cols[0]} a {cols[2]}, hasta apagarse"
+        DURACION[clave] = n * 60
+        BAJOS_500.add(clave)
+    else:
+        e, txt = _Variante(_CM[mov][0], pal), _CM[mov][1].format(**d)
+        if set(cols) & set(_ES_LUZ):
+            CON_BLANCO.add(clave)
+        else:
+            e.viva = max(e.viva, 0)
+    EFECTOS[clave] = (nom, "", grupo, txt.replace(" y índigo", " e índigo"), pal, e, 0.1, False)
+
+
+def _grupo_comodo(nom, sub):
+    GRUPOS_COMODAS.append(nom)
+    SUB_COMODAS[nom] = sub
+    return nom
+
+
+def _armar_comodas():                    # adentro de una función para no pisar nombres de los demás efectos
+    _may = lambda t: t[0].upper() + t[1:]
+    _g = _grupo_comodo("Parte por estas", "Las más cómodas, una para cada momento")
+    for _l in """Noche tranquila en la pieza|cerca|ámbar violeta
+Teléfono sin cansar los ojos|cerca|luz de velador azul
+Serie en azul|pantalla|cobalto violeta
+Estudiar con buena luz|util|luz clara cobalto turquesa
+Pieza dorada|tonos|ámbar dorado naranjo
+Rojo y azul de noche|lados|rojo azul
+Atardecer que no se acaba|deriva|naranjo frambuesa dorado
+Mar de noche en calma|marea|azul turquesa
+Morado para relajarse|tonos|magenta morado violeta
+Selva en silencio|deriva|verde turquesa lima
+Conversar hasta tarde|cerca|luz cálida frambuesa
+Quedarse dormido en media hora|duerme30|ámbar coral rojo""".splitlines():
+        _n, _m, _c = _l.split("|")
+        _cs, _r = [], _c
+        while _r:
+            _q = next((x for x in _ES_LUZ if _r.startswith(x)), _r.split(" ")[0])
+            _cs.append(_q)
+            _r = _r[len(_q):].strip()
+        _comoda(_g, _n, _m, _cs)
+    _VEC = {"dorado": "ámbar lima", "ámbar": "dorado naranjo", "naranjo": "ámbar coral", "coral": "naranjo rojo", "rojo": "coral frambuesa", "frambuesa": "rojo fucsia", "fucsia": "frambuesa magenta",
+            "rosado": "fucsia coral", "magenta": "fucsia morado", "morado": "magenta violeta", "violeta": "morado azul", "azul": "violeta cobalto", "cobalto": "azul celeste", "celeste": "cobalto agua",
+            "agua": "celeste turquesa", "turquesa": "agua menta", "menta": "turquesa verde", "verde": "menta lima", "lima": "verde dorado", "durazno": "ámbar rosado"}
+    _FRIOS = "morado violeta azul cobalto celeste turquesa verde magenta fucsia frambuesa rojo coral".split()
+    _g = _grupo_comodo("Teléfono en la cama", "Luz suave cerca, color al fondo, y nada que salte a la vista")
+    for _b, _w in (("luz de velador", "Velador"), ("luz cálida", "Luz cálida")):
+        for _c in _FRIOS:
+            _comoda(_g, f"{_w} y fondo {_c}", "cerca", [_b, _c])
+    for _a, _b in ("ámbar morado", "ámbar azul", "ámbar turquesa", "ámbar frambuesa", "naranjo violeta", "naranjo cobalto", "dorado azul", "dorado fucsia", "durazno violeta", "durazno celeste", "coral azul", "coral morado") and \
+            [x.split() for x in ("ámbar morado", "ámbar azul", "ámbar turquesa", "ámbar frambuesa", "naranjo violeta", "naranjo cobalto", "dorado azul", "dorado fucsia", "durazno violeta", "durazno celeste", "coral azul", "coral morado")]:
+        _comoda(_g, f"{_may(_a)} cerca, {_b} al fondo", "cerca", [_a, _b])
+    _g = _grupo_comodo("Series y videos", "El color va detrás de la pantalla y cambia sin distraer")
+    for _c, _d in (x.split() for x in """azul violeta|violeta magenta|morado frambuesa|cobalto turquesa|rojo frambuesa|frambuesa morado|naranjo coral|ámbar naranjo|turquesa cobalto|verde turquesa|celeste cobalto|magenta fucsia
+coral fucsia|rojo azul|azul rojo|naranjo azul|turquesa morado|verde azul|dorado coral|fucsia azul""".replace("\n", "|").split("|")):
+        _comoda(_g, f"Pantalla con {_c} y {_d}", "pantalla", [_c, _d])
+    for _c, _d in (x.split() for x in "azul rojo|violeta ámbar|cobalto naranjo|turquesa coral|morado dorado|verde violeta|fucsia celeste|rojo violeta|magenta agua|azul verde".split("|")):
+        _comoda(_g, f"Cine quieto, {_c} y {_d}", "=", [_d, _c, _c])
+    _g = _grupo_comodo("Estudiar y computador", "Luz blanca potente para ver, y un fondo de color que acompaña")
+    for _b, _w in (("luz clara", "Luz clara"), ("luz de día", "Luz de día"), ("luz cálida", "Luz de escritorio")):
+        for _c in "cobalto turquesa verde violeta morado coral dorado frambuesa".split():
+            _comoda(_g, f"{_w} con {_c} al fondo", "util", [_b, _c, _VEC[_c].split()[1]])
+    for _b, _w in (("luz de día", "Toda la luz de día"), ("luz clara", "Toda la luz clara"), ("luz cálida", "Toda la luz cálida"), ("luz de velador", "Toda la luz de velador")):
+        _comoda(_g, _w, "=", [_b] * 3)
+    _g = _grupo_comodo("Un color con sus tonos", "Toda la pieza en la misma familia, que respira sin cambiar de color")
+    for _c, _v in _VEC.items():
+        _a, _b = _v.split()
+        _comoda(_g, f"Todo en {_c}", "tonos", [_a, _c, _b])
+    for _c, _v in _VEC.items():
+        _a, _b = _v.split()
+        _comoda(_g, f"{_may(_c)} quieto con {_a}", "=", [_c, _c, _a])
+    _g = _grupo_comodo("Dos que combinan", "Un color a cada lado, o uno que llega como la marea")
+    for _j, (_a, _b) in enumerate(x.split() for x in """dorado azul|dorado morado|dorado turquesa|ámbar fucsia|ámbar cobalto|naranjo azul|naranjo violeta|naranjo rosado|coral celeste|coral dorado|coral morado|rojo azul|rojo ámbar|rojo violeta|fucsia azul
+fucsia naranjo|morado azul|morado rosado|morado turquesa|violeta celeste|turquesa azul|turquesa verde|verde azul|menta violeta|celeste rosado|lima turquesa|agua dorado|verde dorado|azul celeste|rosado durazno|magenta cobalto|frambuesa ámbar""".replace("\n", "|").split("|")):
+        _comoda(_g, f"{_may(_a)} a un lado, {_b} al otro", "lados", [_a, _b])
+        _comoda(_g, f"Marea {_b} sobre {_a}" if _j % 2 else f"Marea {_a} sobre {_b}", "marea", [_a, _b] if _j % 2 else [_b, _a])
+    _g = _grupo_comodo("Para relajarse", "Tres colores que se pasean tan lento que casi no se nota")
+    _TRES = """dorado coral morado|ámbar frambuesa violeta|naranjo rosado morado|rojo fucsia violeta|rojo morado azul|coral rosado dorado|fucsia violeta cobalto|magenta violeta celeste|morado azul turquesa|azul turquesa verde|cobalto agua menta
+verde turquesa celeste|lima verde turquesa|turquesa cobalto violeta|menta celeste violeta|dorado naranjo rojo|ámbar coral fucsia|celeste violeta rosado|azul magenta coral|turquesa verde dorado""".replace("\n", "|").split("|")
+    for _j, _l in enumerate(_TRES):
+        _a, _b, _c = _l.split()
+        _comoda(_g, f"{_may(_a)}, {_b} y {_c} flotando", "deriva", [_a, _b, _c])
+        _comoda(_g, f"{_may(_a)}, {_b} y {_c} dando la vuelta" if _j % 2 else f"De {_a} a {_b} y a {_c}", "vuelta" if _j % 2 else "cambia", [_a, _b, _c])
+    _g = _grupo_comodo("Quedarse dormido", "Bajan solas, sin que tengas que pararte a apagar")
+    for _n in (10, 20, 30, 45, 60):
+        for _c in "ámbar rojo morado azul turquesa rosado".split():
+            _v = {"ámbar": "naranjo rojo", "rojo": "coral rojo", "morado": "frambuesa rojo", "azul": "violeta azul", "turquesa": "cobalto azul", "rosado": "coral rojo"}[_c].split()
+            _comoda(_g, f"Dormir en {_n} minutos, {_c}", f"duerme{_n}", [_c, *_v])
+    # Las de antes también bajan la velocidad, menos las hechas para la energía
+    _CON_ENERGIA = {GRUPO_NOVA[x] for x in ("Locas", "Gamer", "Música", "Amigos")} | {"Juegos y duelos", "Entrenar juntos", "Concierto"}
+    for _k, _v in EFECTOS.items():
+        if _k[:2] in ("x_", "n_") and _k not in FIJOS and _k not in DURACION and _v[2] not in _CON_ENERGIA:
+            CALMA[_k] = .4 if _k[0] == "x" else .6
+
+
+_armar_comodas()
+
+
+# MOMENTOS-INI
+# ======================================================================
+#  MOMENTOS: lo que se ve en la página.  5 pestañas, y en cada una lo que uno está haciendo.  Con la luz blanca propia
+#  de los focos donde hace falta ver, que alumbra mucho más que el color.
+# ======================================================================
+def cq_capas(c, k, s):                   # un color por fila; se van corriendo de cerca al fondo
+    return _fila(c, _FONDO[k] - s / 45)
+
+
+def cq_cruce(c, k, s):                   # focos alternados que se van cambiando de color
+    return _mx(c(0), c(1), suave(_on(s, 50, .5 * (k % 2)) * 1.3 - .15))
+
+
+def cq_vela(c, k, s):                    # llama: la fuerza tiembla apenas, distinta en cada foco
+    v = .5 + .25 * math.sin(s * 1.7 + k * 2.1) + .25 * math.sin(s * 2.9 + k * 4.7)
+    return _lv(_mx(c(0), c(1), .65 * _ru(k, s / 9)), .9 + .1 * v)
+
+
+def cq_alumbra(c, k, s):                 # cuatro focos de luz firme y dos de color: para ver de verdad
+    return c(0) if _CER[k] > 0 else _lv(_mx(c(1), c(2), suave(_on(s, 80, .2 * _lado(k)))), 1)
+
+
+_CM.update(capas=(cq_capas, "{A}, {b} y {c}, una fila cada uno, que se corren muy lento"), cruce=(cq_cruce, "{A} y {b} alternados, que se van cambiando de lugar"),
+           vela=(cq_vela, "{A} y {b} que tiemblan apenas, como una vela"), alumbra=(cq_alumbra, "{A} en cuatro focos para ver bien; al fondo, {b} y {c}"))
+_LUZ_CORTA = {"V": "luz de velador", "C": "luz cálida", "L": "luz clara", "D": "luz de día"}
+MOMENTOS = {}
+_LISTA_MOMENTOS = """
+## Día
+# Despertar | sol | La pieza se aclara contigo
+Buenos días|alumbra|L dorado durazno
+Abrir las cortinas|=|D L C
+Sol en la ventana|cerca|C dorado
+Café en la cama|cerca|C coral
+Mañana celeste|alumbra|D celeste agua
+Cinco minutos más|cerca|V durazno
+Sol y jugo de naranja|cruce|dorado naranjo
+Mañana de domingo|alumbra|C rosado durazno
+# Estudiar | libro | Luz clara para leer, sin sueño
+Estudiar con energía|alumbra|D turquesa celeste
+Estudiar tranquilo|alumbra|L azul violeta
+Última materia|alumbra|L coral dorado
+Leer apuntes|alumbra|L verde turquesa
+Repaso de noche|alumbra|C cobalto azul
+Todo blanco y parejo|=|D D D
+Concentrado|alumbra|D azul cobalto
+Escribir a mano|=|L L C
+# Computador | compu | Ves el teclado y la pantalla no cansa
+Compu de día|alumbra|L cobalto celeste
+Compu de tarde|alumbra|C naranjo coral
+Compu de noche|cerca|V azul
+Trabajar con foco|alumbra|D violeta azul
+Videollamada|=|D L L
+Editar fotos|=|L L L
+Compu y música|cerca|C morado
+Compu con verde|alumbra|L verde menta
+# Ver tele | tele | El color detrás, sin reflejos molestos
+Tele de día|alumbra|C cobalto azul
+Tele y frazada|cerca|V naranjo
+Maratón de series|marea|azul fucsia
+Ver una peli|=|frambuesa azul cobalto
+Tele con amigos|cruce|coral azul
+Ver fútbol|alumbra|L verde lima
+Noticias y café|cerca|C turquesa
+Dibujos animados|capas|dorado coral celeste
+# En la pieza | casa | Para hacer tus cosas
+Día normal|alumbra|C celeste turquesa
+Ordenar la pieza|alumbra|D lima verde
+Vestirse|=|D D L
+Arreglarse al espejo|=|L D L
+Escuchar algo|deriva|turquesa celeste verde
+Hacer ejercicio|alumbra|D naranjo rojo
+Planchar y doblar|alumbra|L rosado coral
+Pieza con vida|capas|dorado turquesa coral
+# Grabar | camara | Cara pareja y un fondo bonito
+Video a cara limpia|=|D D D
+Espejo y outfit|=|L D L
+Fondo de playa|alumbra|D turquesa celeste
+Fondo de atardecer|alumbra|L naranjo fucsia
+Reel de noche|alumbra|C azul fucsia
+Contraluz azul y rojo|cerca|L azul
+# Tranquilo | taza | Sin hacer nada
+Siesta|cerca|V violeta
+Tarde nublada|alumbra|C cobalto celeste
+Regar las plantas|deriva|verde lima turquesa
+Té caliente|vela|ámbar dorado
+Mirar el techo|marea|celeste turquesa
+Pensar un rato|tonos|azul cobalto celeste
+Descansar los ojos|cerca|V verde
+Lluvia afuera|cruce|cobalto celeste
+## Atardecer
+# Llegar a casa | llave | Dejar el día atrás
+Ya llegué|cerca|C coral
+Sacarse los zapatos|cerca|V frambuesa
+Soltar el día|capas|dorado coral morado
+Ducha y pijama|alumbra|C agua celeste
+Poner música|deriva|naranjo fucsia dorado
+Comer en la pieza|alumbra|C ámbar naranjo
+# Sol bajando | atardecer | Los colores del cielo a esa hora
+Sol en el agua|marea|naranjo azul
+Cielo rosado|deriva|rosado coral durazno
+Últimos rayos|capas|dorado naranjo frambuesa
+Cielo en llamas|tonos|naranjo coral rojo
+Arrebol|deriva|coral rosado violeta
+Hora azul|marea|rosado cobalto
+Sol entre edificios|lados|ámbar cobalto
+Atardecer en la arena|cambia|dorado durazno coral
+Cordillera rosada|capas|durazno rosado violeta
+Cielo de verano|deriva|dorado rosado celeste
+# Playa | ola | Como si la ventana diera al mar
+Toalla y arena|cerca|dorado turquesa
+Mar tibio|deriva|turquesa agua celeste
+Fogata en la playa|vela|naranjo rojo
+Palmeras|lados|lima naranjo
+Barco a lo lejos|marea|agua coral
+Helado en la costanera|capas|rosado menta dorado
+Laguna al atardecer|marea|turquesa naranjo
+Después del mar|cerca|C turquesa
+# Mis playas | palma | Una luz por cada lugar
+Punta Cana|=|turquesa celeste dorado
+Bávaro en la mañana|alumbra|L turquesa agua
+Outer Banks|capas|dorado durazno cobalto
+Río desde el agua|lados|naranjo violeta
+Ipanema a las siete|deriva|dorado rosado violeta
+Florianópolis|capas|lima turquesa cobalto
+Camboriú de noche|cruce|azul fucsia
+Bocas del Toro|marea|verde turquesa
+Beach club|deriva|coral dorado turquesa
+Volver bronceado|cerca|ámbar coral
+# Conversar | taza | Para estar sin mirar la hora
+Tomar once|alumbra|C naranjo ámbar
+Copa en la mano|cerca|ámbar frambuesa
+Sobremesa|vela|dorado naranjo
+Reírse fuerte|capas|coral dorado fucsia
+Ponerse al día|cerca|C morado
+Visita en la pieza|alumbra|C fucsia morado
+## Noche
+# Teléfono en la cama | telefono | Luz cerca y nada que encandile
+Celu y velador|cerca|V violeta
+Videos en la cama|cerca|V cobalto
+Chatear tarde|cerca|ámbar fucsia
+Audios largos|cerca|V turquesa
+Última mirada al celu|cerca|naranjo rojo
+Celu sin azul|tonos|ámbar naranjo coral
+# Ver una serie | tele | La pieza acompaña a la pantalla
+Serie de misterio|marea|violeta turquesa
+Serie de acción|lados|rojo cobalto
+Película de terror|=|rojo rojo violeta
+Comedia|cruce|ámbar fucsia
+Ciencia ficción|marea|agua morado
+Documental del mar|deriva|azul cobalto turquesa
+Capítulo final|marea|frambuesa morado
+Peli romántica|cerca|coral frambuesa
+# Leer | libro | Luz cálida sobre la página
+Una novela|cerca|V coral
+Leer bajo las sábanas|cerca|V azul
+Cómic|alumbra|C violeta fucsia
+Poesía|cerca|V morado
+Un capítulo más|alumbra|C frambuesa coral
+Leer con lluvia|cerca|C cobalto
+# Relajarse | hoja | Todo baja de velocidad
+Mar de noche|marea|cobalto turquesa
+Cielo estrellado en calma|tonos|violeta azul cobalto
+Aurora en el techo|deriva|verde turquesa violeta
+Bosque de noche|deriva|verde turquesa azul
+Música suave|deriva|morado fucsia azul
+Respirar|tonos|violeta morado magenta
+Brasas|vela|rojo naranjo
+Luna llena|cerca|celeste azul
+Terciopelo|capas|frambuesa morado violeta
+Noche de neón lento|cruce|fucsia azul
+# Noche de playa | palma | La última canción del verano
+Final de la canción|deriva|violeta fucsia azul
+Reggaetón suave|capas|morado fucsia cobalto
+Parlante en la arena|marea|azul naranjo
+Pies en el agua|marea|turquesa violeta
+Luces del malecón|cruce|ámbar turquesa
+Camino a la casa|cambia|fucsia morado azul
+Nos quedamos hasta tarde|vela|naranjo fucsia
+Luna en el mar|cerca|celeste cobalto
+# Dormir | luna | Se apagan solas
+Quedarse dormido en quince minutos|duerme15|ámbar coral rojo
+Dormir con la luna|duerme20|celeste azul violeta
+Dormir con brasas|duerme30|naranjo rojo rojo
+Dormir con el mar|duerme45|turquesa cobalto azul
+Dormir con lavanda|duerme30|rosado morado violeta
+Dormir lento, una hora|duerme60|ámbar naranjo rojo
+## Pololeo
+# Regalonear | corazon | Muy juntos y sin apuro
+Acurrucados|cerca|ámbar frambuesa
+Bajo la frazada|vela|dorado coral
+No te vayas|tonos|frambuesa fucsia morado
+Cabeza en tu hombro|cerca|V rosado
+Domingo los dos|cerca|C durazno
+Piel con piel|tonos|coral rojo frambuesa
+Quedarnos así|marea|rosado violeta
+Abrazo largo|cambia|coral frambuesa morado
+Cosquillas|cruce|coral dorado
+Tu calor|vela|rojo ámbar
+# Peli juntos | tele | Una pantalla para dos
+Cabritas y peli|cerca|V rojo
+Peli de los dos|marea|azul frambuesa
+Serie que vemos juntos|cerca|ámbar azul
+Elige tú|lados|coral cobalto
+Nos quedamos dormidos|duerme45|coral frambuesa morado
+Peli con manta|cerca|V morado
+# Conversar de noche | taza | De esas que duran hasta tarde
+Cuéntame todo|cerca|C frambuesa
+Dos copas|cerca|ámbar rojo
+Secretos|marea|morado azul
+Planes de viaje|deriva|turquesa dorado coral
+Reírnos en la cama|cruce|fucsia ámbar
+Hacer las paces|cambia|azul violeta rosado
+# Cita en casa | vela | Cuando es una noche especial
+Cena con velas|vela|dorado naranjo
+Brindis de los dos|cerca|dorado frambuesa
+Bailar pegados|deriva|rojo fucsia morado
+Aniversario en la pieza|capas|dorado coral frambuesa
+Vino tinto para dos|tonos|rojo frambuesa fucsia
+Postre|capas|rosado coral dorado
+Noche importante|cerca|C rojo
+Te estaba esperando|marea|rojo violeta
+# Los dos | dos | Un color cada uno
+Tú azul, yo rojo|lados|azul rojo
+Tú mar, yo fuego|lados|turquesa naranjo
+Tú noche, yo día|lados|violeta dorado
+Tú y yo mezclados|cruce|cobalto coral
+Siempre juntos|deriva|azul morado rojo
+Lado a lado|lados|verde morado
+Compañeros de vida|cruce|turquesa ámbar
+El uno para el otro|marea|naranjo cobalto
+## Gamer
+# Azul y rojo | control | Los dos de siempre, tranquilos
+Azul y rojo de frente|lados|azul rojo
+Fondo rojo, frente azul|=|azul azul rojo
+Fondo azul, frente rojo|=|rojo rojo azul
+Filas azul y rojo|=|azul rojo azul
+Marea roja|marea|azul rojo
+Marea azul|marea|rojo azul
+Azul y rojo alternados|cruce|azul rojo
+De azul a rojo|cambia|azul morado rojo
+Azul, violeta y rojo|capas|azul violeta rojo
+Violeta al medio|=|azul violeta rojo
+Cobalto y carmín|lados|cobalto frambuesa
+Rojo que respira|cerca|azul rojo
+# Jugar tranquilo | control | Acompaña la partida sin distraer
+Partida larga|deriva|azul violeta rojo
+Mundo abierto|deriva|azul cobalto violeta
+Juego de terror|marea|rojo violeta
+Juego de autos|cruce|rojo cobalto
+Jugar hasta tarde|cerca|violeta rojo
+Cooperativo|lados|cobalto rojo
+Pausa|tonos|violeta azul cobalto
+Pantalla de inicio|capas|azul morado frambuesa
+# Escritorio gamer | compu | Ves el teclado, y el fondo se luce
+Teclado a la vista|cerca|C azul
+Setup rojo|cerca|C rojo
+Setup azul y rojo|alumbra|L azul rojo
+Streaming|alumbra|D violeta azul
+Armar el compu|alumbra|D rojo azul
+Setup violeta|cerca|C violeta
+# Modo noche | luna | Rojo y azul hondos, para la pieza oscura
+Nave en reposo|tonos|violeta azul cobalto
+Base secreta|=|azul azul violeta
+Modo sigilo|tonos|frambuesa rojo coral
+Luces de neón bajas|marea|azul magenta
+Fin de la partida|duerme20|rojo morado azul
+Cabina|cerca|azul violeta
+""".strip().splitlines()
+# además, los de antes que calzan con cada momento
+_MAS_DE_MOMENTO = {"Estudiar": "Estudiar y computador", "Ver una serie": "Series y videos", "Teléfono en la cama": None, "Tranquilo": "Un color con sus tonos", "Relajarse": "Para relajarse", "Dormir": "Quedarse dormido",
+                   "Sol bajando": "Al atardecer", "Los dos": "Dos que combinan", "Playa": "Playa con estilo", "Regalonear": "Regalonear", "En la pieza": "Para el día a día", "Cita en casa": "Cena para dos", "Conversar de noche": "Promesas"}
+GRUPOS_MOMENTOS, SUB_MOMENTOS = [], {}
+
+
+def _armar_momentos():
+    tab = g = None
+    for l in _LISTA_MOMENTOS:
+        if l.startswith("## "):
+            tab = MOMENTOS.setdefault(l[3:], [])
+        elif l.startswith("# "):
+            g, ico, sub = [x.strip() for x in l[2:].split("|")]
+            tab.append([g, ico, sub, []])
+            grupo = g if g not in GRUPOS_COMODAS and not any(v[2] == g for v in EFECTOS.values()) else g + " ·"
+            GRUPOS_MOMENTOS.append(grupo)
+            SUB_MOMENTOS[grupo] = sub
+        else:
+            nom, mov, cs = l.split("|")
+            clave = "mo_" + re.sub(r"[^a-z0-9]+", "_", nom.lower().translate(str.maketrans("áéíóúüñ", "aeiouun")))
+            assert clave not in EFECTOS, nom
+            _comoda(grupo, nom, mov, [_LUZ_CORTA.get(x, x) for x in cs.split()], clave=clave)
+            tab[-1][3].append(clave)
+    for ms in MOMENTOS.values():
+        for m in ms:
+            if _MAS_DE_MOMENTO.get(m[0]):
+                m[3] += [k for k, v in EFECTOS.items() if v[2] == _MAS_DE_MOMENTO[m[0]] and not v[7] and k not in m[3]]
+
+
+_armar_momentos()
+# MOMENTOS-FIN
 
 
 MOVS_MIO += list(CLASE_VIVA)
@@ -6723,6 +9049,742 @@ EFECTOS["pintar"] = ("Pintada por ti", "", "Creado por ti", "Cada foco con el co
 EFECTOS["tocar"] = ("Tocando", "", "Creado por ti", "Los focos responden a tus dedos", [(255, 0, 120), (0, 200, 255)], e_tocar, 0.03, False)
 
 
+# ---------- Según la hora: la pieza tiene el color del cielo de este minuto, siempre a toda su fuerza ----------
+# (desde dónde se cuenta, minutos, nombre, color cerca, color al medio, color al fondo).  sale / pone = el sol de hoy
+CIELO = [("dia", 0, "Noche", "0030ff", "5a00ff", "0050ff"), ("sale", -75, "Madrugada", "2000ff", "8000ff", "0060ff"), ("sale", -10, "Amanecer", "ff6a10", "ff2a5a", "a020ff"),
+         ("sale", 60, "Mañana", "ffd1a3", "ffa030", "00b4ff"), ("dia", 750, "Mediodía", "ffe4ce", "ffe4ce", "00c8ff"), ("pone", -150, "Tarde", "ffd1a3", "ffa020", "00b8ff"),
+         ("pone", -75, "Sol dorado", "ff9c10", "ff6400", "ffb420"), ("pone", -15, "Atardecer", "ff6a00", "ff1c10", "ff9000"), ("pone", 15, "Atardecer", "ff3000", "ff0068", "ff7000"),
+         ("pone", 45, "Últimos colores", "ff0070", "9000ff", "ff3a00"), ("pone", 80, "Hora azul", "7000ff", "0040ff", "e000a0"), ("dia", 1410, "Noche", "0038ff", "8000ff", "ff0060"), ("dia", 1440, "Noche", "0030ff", "5a00ff", "0050ff")]
+
+
+def sol_de_hoy(ahora=None):
+    """(sale, se pone) en minutos del día, para Chile central."""
+    h = time.localtime(ahora if ahora is not None else time.time())
+    n, corre = getattr(h, "tm_yday", 1), (getattr(h, "tm_gmtoff", None) or -10800) / 60
+    g = 2 * math.pi * (n - 81) / 365
+    dec, eq = .4093 * math.sin(g), 9.87 * math.sin(2 * g) - 7.53 * math.cos(g) - 1.5 * math.sin(g)
+    medio = 720 + 4 * 70.66 - eq + corre
+    a = math.acos(max(-1, min(1, (-.01454 - math.sin(-.5838) * math.sin(dec)) / (math.cos(.5838) * math.cos(dec))))) * 720 / math.pi
+    return (medio - a, medio + a) if 180 < medio - a < 600 else (390, 1200)
+
+
+_CIELO = {"m": None, "c": None}
+
+
+def colores_cielo():
+    h = time.localtime(time.time())
+    m = h.tm_hour * 60 + h.tm_min + getattr(h, "tm_sec", 0) / 60
+    if _CIELO["m"] is not None and abs(_CIELO["m"] - m) < .05:
+        return _CIELO["c"]
+    sale, pone = sol_de_hoy()
+    ps = [({"dia": 0, "sale": sale, "pone": pone}[d] + x, [[int(c[j:j + 2], 16) for j in (0, 2, 4)] for c in cs]) for d, x, _, *cs in CIELO]
+    for (a, ca), (b, cb) in zip(ps, ps[1:]):
+        if a <= m <= b:
+            f = (m - a) / max(1e-6, b - a)
+            f = f * f * (3 - 2 * f)
+            _CIELO.update(m=m, c=[[x + (y - x) * f for x, y in zip(p, q)] for p, q in zip(ca, cb)])
+            break
+    return _CIELO["c"]
+
+
+def e_cielo(i, t):
+    cs, s = colores_cielo(), time.time()
+    fondo, lado = ((0, 0), (1, 0), (2, 0), (2, 1), (1, 1), (0, 1), (2, 0))[i]
+    u = max(0.0, min(2.0, fondo + .62 * math.sin(s / 11 + lado * 2.4 + fondo * .9)))        # los colores se van pasando de un foco al otro, muy lento
+    a = min(1, int(u))
+    f = max(0.0, min(1.0, (u - a - .5) * 1.9 + .5))
+    c = [x + (y - x) * f * f * (3 - 2 * f) for x, y in zip(cs[a], cs[a + 1])]
+    k = 255 / max(c)
+    return tuple(v * k for v in c)
+
+
+EFECTOS["cielo"] = ("Según la hora", "", "Creado por ti", "El color del cielo de este minuto", [(255, 106, 0), (255, 0, 104), (112, 0, 255)], e_cielo, 0.1, False)
+CON_BLANCO |= {"cielo", "pintar"}             # los blancos salen con la luz blanca propia, que alumbra mucho más
+
+
+# ======================================================================
+#  LA COLECCIÓN: escenas pensadas para ESTA pieza.  No pasan por el "todo a tope" de a_la_pieza: cada una reparte la
+#  luz en el espacio (cerca / centro / fondo, izquierda / derecha), con zonas fuertes y zonas hondas.
+#  La fuerza se piensa como la ve el ojo (0..1), no como la recibe la ampolleta, y el color y la fuerza van por separado.
+# ======================================================================
+LADO, HONDO = (-1, -1, -1, 1, 1, 1, 0), (0, 1, 2, 2, 1, 0, 2.2)          # foco -> lado, qué tan al fondo
+VUELTA = (0, 1, 2, 3, 4, 5, 2.5)                                          # foco -> puesto al dar la vuelta a la pieza
+TINTE = {n: tuple(int(h[j:j + 2], 16) for j in (0, 2, 4)) for n, h in (x.split(":") for x in """rojo:ff0800 brasa:ff2200 naranjo:ff4c00 ambar:ff7c00 oro:ffa000 miel:ff9238
+coral:ff2c1c rosa:ff0c4c fucsia:ff0084 magenta:f000c8 violeta:9000ff indigo:4400ff azul:0014ff cobalto:0048ff cielo:0090ff hielo:40b8ff celeste:00c8ff agua:00ffd0 turquesa:00ffa0
+menta:00ff70 verde:00ff24 pasto:50ff00 lima:a0f000 vino:d00030 ciruela:a000a0 luna:90b8ff""".split())}
+_t = lambda txt: [TINTE[x] for x in txt.split()]
+
+
+def tinta(pal, u, anillo=False):
+    """Color de una paleta en el punto u (0..1).  Se funde sin pasar por el gris y siempre sale a toda su fuerza."""
+    n = len(pal)
+    if anillo:
+        u = u % 1 * n
+        j = int(u) % n
+        a, b, f = pal[j], pal[(j + 1) % n], u - int(u)
+    else:
+        u = max(0.0, min(1.0, u)) * (n - 1)
+        j = min(n - 2, int(u)) if n > 1 else 0
+        a, b, f = pal[j], pal[min(n - 1, j + 1)], u - j
+    f = f * f * (3 - 2 * f)
+    c = [(math.sqrt(x) * (1 - f) + math.sqrt(y) * f) ** 2 for x, y in zip(a, b)]
+    m, q = max(c), min(c)
+    tope = min(a) / max(a) * (1 - f) + min(b) / max(b) * f               # no más blanco que los dos colores que se mezclan
+    q = max(0.0, (q - tope * m) / (1 - tope))
+    return tuple((v - q) * 255 / (m - q) for v in c)
+
+
+def luz(c, f):
+    """El color c con una fuerza f como la ve el ojo."""
+    f = max(0.0, min(1.0, f))
+    return tuple(v * f * f for v in c)
+
+
+def funde(a, b, f):
+    return tuple((math.sqrt(x) * (1 - f) + math.sqrt(y) * f) ** 2 for x, y in zip(a, b)) if f > 0 else a
+
+
+def nz(s, x):
+    """Vaivén natural 0..1, sin repetirse."""
+    return .68 * ruido(s, x) + .32 * ruido(s + "'", x * 2.3)
+
+
+def suceso(s, t, cada, dura):
+    """Algo que pasa de vez en cuando: (cuánto va 0..1, azar propio) o (None, None)."""
+    r = azar(s, int(t // cada))
+    x = (t % cada - r.random() * max(0.0, cada - dura)) / dura
+    return (x, r) if 0 <= x < 1 else (None, None)
+
+
+cerca_de = lambda a, b, ancho: math.exp(-((a - b) / ancho) ** 2)
+
+
+def ob_horizonte(o, i, t):                 # el sol al fondo, el cielo hacia la puerta; todo se corre muy lento
+    v = .5 + .5 * math.sin(t / 10)
+    u = 1 - HONDO[i] / 2.2 + .22 * math.sin(t / 7.5 + LADO[i] * .9) - .16 * v
+    brillo = cerca_de(HONDO[i], 2 - .9 * v, 1.2)
+    return luz(tinta(o.pal, u), .62 + .30 * brillo + .10 * math.sin(t / 3.4 + i * 1.7) * .6)
+
+
+def ob_tormenta(o, i, t):                  # nubes pesadas y un relámpago que se ve a lo lejos
+    c = tinta(o.pal[:3], .5 + .5 * math.sin(t / 8 + HONDO[i] * .8 + LADO[i] * .6))
+    f = .52 + .28 * nz(f"nube{i}", t / 3.2) + .05 * math.sin(t * 2.6 + i * 2.1)
+    x, r = suceso("rayo", t, 9.5, 1.7)
+    if x is None:
+        return luz(c, f)
+    s, donde = x * 1.7, r.randrange(6)
+    d = min(abs(VUELTA[i] - donde), 6 - abs(VUELTA[i] - donde))
+    s -= d * .05                           # el resplandor viaja por la pieza
+    pulso = (.65 * math.exp(-((s - .10) / .055) ** 2) + (math.exp(-(s - .32) / .34) if s > .32 else math.exp(-((s - .32) / .06) ** 2))) if s > 0 else 0
+    w = min(1.0, pulso) * math.exp(-d * .48)
+    return luz(funde(c, o.pal[3], w), f + (1 - f) * w)
+
+
+def ob_bosque(o, i, t):                    # capas de hojas, y el sol que se cuela entre medio
+    c = tinta(o.pal[:3], .5 + .5 * math.sin(t / 9 + HONDO[i] * 1.2 + LADO[i]))
+    f = .50 + .24 * nz(f"hoja{i}", t / 2.4)
+    p = t / 14 * 6 + .6 * math.sin(t / 5)
+    d = abs((VUELTA[i] - p + 3) % 6 - 3)
+    w = math.exp(-(d / .95) ** 2) * (.72 + .28 * nz("sol", t / 1.8))
+    return luz(funde(c, o.pal[3], w), f + (1 - f) * w)
+
+
+def ob_olas(o, i, t):                      # vienen desde el fondo, revientan cerca y se recogen
+    x = (t - .25 * LADO[i]) / 9
+    p = 3.2 - (x % 1) * 6                # por dónde va la ola
+    atras = HONDO[i] - p                   # cuánto hace que pasó
+    f = .50 + .07 * math.sin(t / 2.3 + i)
+    c = tinta(o.pal[:3], .5 + .34 * math.sin(t / 8 + HONDO[i]) + .16 * LADO[i])
+    cola = math.exp(-atras / 1.1) if atras > 0 else math.exp(-(atras / .5) ** 2)
+    cola *= 1 - (x % 1) ** 6
+    c = funde(c, o.pal[3], .85 * math.exp(-((atras - .1) / .5) ** 2) * (.7 + .3 * nz("esp", x)))
+    return luz(c, f + (1 - f) * cola)
+
+
+def ob_agua(o, i, t):                      # la luz del sol moviéndose en el fondo de una laguna
+    a = math.sin(t / 2.6 + HONDO[i] * 1.9 + LADO[i] * .8) + math.sin(t / 3.7 - HONDO[i] * 1.3 + LADO[i] * 1.6)
+    w = max(0.0, a / 2) ** 1.5
+    c = tinta(o.pal[:3], .5 + .5 * math.sin(t / 11 + HONDO[i] * .9 - LADO[i] * .5))
+    return luz(funde(c, o.pal[3], .7 * w), .56 + .16 * nz(f"ag{i}", t / 3) + .34 * w)
+
+
+def ob_aurora(o, i, t):                    # cortinas de luz que se doblan
+    u = t / 34 + VUELTA[i] / 13 + .10 * math.sin(t / 6 + HONDO[i])
+    f = .5 + .5 * math.sin(t / 4.2 - VUELTA[i] * 1.05 + 1.2 * math.sin(t / 9))
+    return luz(tinta(o.pal, u, True), .42 + .58 * f ** 1.4)
+
+
+def ob_brasas(o, i, t):                    # carbón encendido: respira, y a ratos una llama lo cruza
+    f = nz(f"bra{i}", t / 1.9)
+    c = tinta(o.pal, .15 + .62 * f)
+    x, r = suceso("llama", t, 5.5, 3.2)
+    w = 0.0
+    if x is not None:
+        p = r.uniform(0, 6) + 2.6 * x
+        w = math.sin(math.pi * x) * math.exp(-(abs((VUELTA[i] - p + 3) % 6 - 3) / 1.0) ** 2)
+    return luz(funde(c, o.pal[-1], .6 * w), .44 + .38 * f + .24 * w)
+
+
+def ob_velas(o, i, t):                     # cada foco es una vela distinta
+    f = .50 + .40 * nz(f"ve{i}", t * .8) + .10 * nz(f"vf{i}", t * 3)
+    return luz(tinta(o.pal, .25 + .5 * nz(f"vc{i}", t / 4) + .12 * HONDO[i]), f)
+
+
+def ob_ruta(o, i, t):                      # manejar de noche: las luces de la calle pasan una tras otra
+    p = (t / 6) % 1 * 5.8 - 1.5
+    w = math.exp(-((HONDO[i] - (2.9 - p)) / .7) ** 2)
+    otro = math.exp(-((HONDO[i] - ((t / 11.5) % 1 * 6 - 1.5)) / .5) ** 2) if LADO[i] < 0 else 0.0    # uno que viene en sentido contrario
+    c = tinta(o.pal[:2], .5 + .5 * math.sin(t / 9 + HONDO[i] * .7 + LADO[i]))
+    c = funde(funde(c, o.pal[2], .95 * w), o.pal[3], .8 * otro)
+    return luz(c, .48 + .52 * max(w, .8 * otro))
+
+
+def ob_dos(o, i, t):                       # dos colores frente a frente; la frontera va y viene
+    b = .95 * math.sin(t / 6.5) + .35 * math.sin(t / 2.9 + HONDO[i] * 1.4)
+    u = .5 + .5 * math.tanh(1.5 * (LADO[i] * 1.0 + (HONDO[i] - 1) * .55 * math.sin(t / 9) - b * .8))
+    c = tinta(o.pal, u)
+    return luz(c, .60 + .40 * (.5 + .5 * math.sin(t / 3.6 - HONDO[i] * 1.1 + (LADO[i] > 0) * math.pi)))
+
+
+def ob_orbita(o, i, t):                    # una luz fuerte da la vuelta a la pieza, muy lento, y deja una estela
+    d = (t / 15 * 6 - VUELTA[i]) % 6
+    w = math.exp(-d / 1.5) if d < 5.2 else (d - 5.2) / .8
+    u = min(1.0, d / 5.2) if d < 5.2 else (6 - d) / .8
+    return luz(tinta(o.pal, u), .40 + .60 * w + .05 * math.sin(t / 2 + i))
+
+
+def ob_seda(o, i, t):                      # una tela de colores que pasa en diagonal
+    u = t / 40 + HONDO[i] * .13 + LADO[i] * .07 + .05 * math.sin(t / 5 + i)
+    f = .5 + .5 * math.sin(t / 4.4 - HONDO[i] * 1.0 - LADO[i] * .8)
+    return luz(tinta(o.pal, u, True), .60 + .40 * f)
+
+
+def ob_bichos(o, i, t):                    # oscuridad con color, y lucecitas que aparecen solas
+    c = tinta(o.pal[:2], .5 + .5 * math.sin(t / 10 + HONDO[i] + LADO[i]))
+    x, _ = suceso(f"bi{i}", t, 5.2, 2.8)
+    w = math.sin(math.pi * x) ** 2 if x is not None else 0.0
+    return luz(funde(c, o.pal[2], w), .40 + .08 * nz(f"b{i}", t / 3) + .5 * w)
+
+
+def ob_lluvia(o, i, t):                    # gotas que corren por el vidrio, con las luces de la calle atrás
+    c = tinta(o.pal[:3], t / 30 + .28 * HONDO[i] + .12 * LADO[i], True)
+    w = 0.0
+    for j in range(2):
+        x, r = suceso(f"go{j}{LADO[i]}", t, 3.4 + j, 2.4)
+        if x is not None:
+            w = max(w, math.exp(-((3.2 - x * 4.8 - HONDO[i]) / .5) ** 2) * (.6 + .4 * r.random()))
+    return luz(funde(c, o.pal[3], .75 * w), .42 + .26 * nz(f"ll{i}", t / 2.2) + .10 * (HONDO[i] >= 1) + .40 * w)
+
+
+def ob_hondo(o, i, t):                     # un respiro grande que nace al fondo
+    a = .5 + .5 * math.sin(t / 3.6 + HONDO[i] * .8)
+    return luz(tinta(o.pal, .5 + .5 * math.sin(t / 12 + HONDO[i] * .75 + LADO[i] * .4)), .50 + .50 * a * a * (3 - 2 * a))
+
+
+def ob_neon(o, i, t):                      # letreros: cada uno su color; de a poco se van cambiando de lugar
+    paso = t / 8 + VUELTA[i] * .06
+    j, f = int(paso), suave(max(0.0, min(1.0, (paso % 1 - .62) / .38)))
+    n = len(o.pal)
+    a, b = o.pal[(i + j * (1 + n // 3)) % n], o.pal[(i + (j + 1) * (1 + n // 3)) % n]
+    c = tinta([a, b], f)
+    x, _ = suceso(f"ne{i}", t, 15, 1.2)    # el tubo baja apenitas, una vez cada tanto
+    return luz(c, (.80 + .20 * math.sin(t / 2.8 + i * 2)) * (1 - .2 * math.sin(math.pi * x) ** 2 if x is not None else 1))
+
+
+def ob_eclipse(o, i, t):                   # casi todo oscuro, y una corona de fuego que se corre
+    a = t / 13 * 2 * math.pi
+    w = (.5 + .5 * math.cos(VUELTA[i] / 6 * 2 * math.pi - a)) ** 3
+    return luz(tinta(o.pal, w), .38 + .62 * w)
+
+
+def ob_galaxia(o, i, t):                   # dos brazos que giran en sentidos distintos
+    a, b = VUELTA[i] / 6 * 2 * math.pi, t / 11
+    x, y = .5 + .5 * math.sin(2 * a - b * 2), .5 + .5 * math.sin(a + b * 1.3 + 1)
+    e, _ = suceso(f"es{i}", t, 8, 1.6)
+    w = .7 * math.sin(math.pi * e) ** 2 if e is not None else 0.0
+    return luz(funde(tinta(o.pal[:4], .6 * x + .4 * y), o.pal[4], w), .46 + .34 * x + .15 * y + .25 * w)
+
+
+class _Obra:
+    def __init__(self, mov, pal, extra=''):
+        self.mov, self.pal, self.extra = mov, [tuple(c) for c in pal], extra
+
+    def __call__(self, i, t):
+        return self.mov(self, i, t)
+
+    def con(self, cols):
+        """La misma escena con los colores que pidieron."""
+        cols = [tuple(c) for c in cols]
+        return _Obra(self.mov, [cols[j % len(cols)] for j in range(max(len(self.pal), len(cols) if self.mov in (ob_seda, ob_aurora, ob_neon, ob_puesta, ob_amanece, ob_llamas) else 0))], self.extra)
+
+
+# clave: (nombre, cómo se mueve, colores, qué es, palabras con que la puedes pedir)
+OBRAS = {
+    "tormenta": ("Tormenta", ob_tormenta, "indigo azul cobalto luna", "Nubes azules y relámpagos a lo lejos", "tormenta trueno truenos rayo rayos relampago relampagos tempestad"),
+    "bosque": ("Bosque", ob_bosque, "verde menta turquesa oro", "Hojas verdes y el sol que se cuela", "bosque arbol arboles hojas naturaleza sur verde parque jardin"),
+    "bora": ("Bora Bora", ob_agua, "turquesa agua celeste hielo", "El sol moviéndose en el fondo de la laguna", "bora laguna arrecife caribe piscina agua paradisiaco polinesia maldivas turquesa"),
+    "surf": ("Buena ola", ob_olas, "cobalto cielo agua luna", "Las olas entran desde el fondo y revientan cerca", "ola olas surf mar oceano pichilemu playa"),
+    "ipanema": ("Atardecer en Ipanema", ob_horizonte, "oro naranjo rosa violeta", "El sol al fondo y el cielo violeta encima", "atardecer ipanema rio brasil ocaso sunset crepusculo janeiro"),
+    "miami": ("Miami de noche", ob_neon, "fucsia celeste violeta rosa cobalto", "Letreros que se cambian de color de a poco", "miami neon ochenta ochentas letrero letreros retro"),
+    "whisky": ("Whisky", ob_hondo, "brasa ambar vino", "Ámbar y cobre, oscuro y elegante", "whisky bar elegante ambar cobre masculino hombre cuero habano"),
+    "orquidea": ("Orquídea", ob_seda, "fucsia magenta violeta rosa", "Fucsia y violeta que pasan como seda", "orquidea flor flores femenino mujer fucsia sensual"),
+    "duelo": ("Rojo y azul", ob_dos, "rojo fucsia azul", "Frente a frente, tranquilo", "gamer rojo azul juego videojuego jugar play consola"),
+    "aurora": ("Aurora", ob_aurora, "menta turquesa cobalto violeta magenta", "Cortinas de luz que se doblan", "aurora boreal polar noruega islandia"),
+    "fogata": ("Fogata", ob_brasas, "rojo brasa naranjo oro", "Brasas que respiran y una llama que cruza", "fogata fuego chimenea brasa brasas camping lena cabana"),
+    "ruta": ("Ruta de noche", ob_ruta, "indigo azul ambar rojo", "Las luces de la calle pasan mientras manejas", "ruta auto manejar carretera calle camino moto"),
+    "angeles": ("Los Ángeles", ob_horizonte, "ambar coral fucsia indigo", "Hora dorada en California", "angeles california venice malibu palmeras hollywood"),
+    "medianoche": ("Medianoche", ob_hondo, "azul cobalto indigo", "Azul profundo que respira", "medianoche noche azul madrugada profundo"),
+    "lluvia": ("Lluvia en la ventana", ob_lluvia, "cobalto indigo cielo miel", "Gotas que corren con la calle atrás", "lluvia gotas ventana invierno llover agua"),
+    "luciernagas": ("Luciérnagas", ob_bichos, "verde turquesa oro", "Noche verde con lucecitas que aparecen solas", "luciernagas bichitos campo magia magico hada"),
+    "beachclub": ("Beach club", ob_seda, "naranjo rosa turquesa celeste", "Naranjo y turquesa, tarde con amigos", "beach club tulum ibiza verano tropical amigos trago playero"),
+    "eclipse": ("Eclipse", ob_eclipse, "indigo violeta brasa oro", "Una corona de fuego sobre la oscuridad", "eclipse sol luna misterio oscuro"),
+    "rosas": ("Rosas", ob_dos, "vino rosa fucsia", "Rojo vino y rosado intenso", "rosas rosa romantico romantica amor cita beso pasion rojo"),
+    "galaxia": ("Galaxia", ob_galaxia, "azul indigo violeta magenta luna", "Dos brazos que giran y estrellas sueltas", "galaxia espacio universo estrellas estrella planeta cosmos"),
+    "marnoche": ("Mar que brilla", ob_olas, "azul indigo cobalto agua", "Olas oscuras que se encienden al reventar", "bioluminiscencia brilla plancton nocturno"),
+    "velas": ("Velas", ob_velas, "naranjo ambar miel", "Seis velas, cada una a su ritmo", "velas vela calido calida acogedor cosy hogar"),
+    "selva": ("Selva", ob_agua, "verde pasto turquesa lima", "Verde intenso que se mueve con el viento", "selva jungla amazonas tropical planta plantas"),
+    "tokio": ("Tokio con lluvia", ob_lluvia, "magenta indigo cobalto celeste", "Neones mojados, magenta y azul", "tokio japon cyberpunk asia futuro futurista"),
+    "lava": ("Lava", ob_orbita, "oro brasa rojo vino", "Un río de fuego que da la vuelta", "lava volcan volcanico infierno calor"),
+    "hielo": ("Hielo", ob_agua, "cobalto cielo celeste luna", "Azul frío y cristalino", "hielo nieve frio glaciar antartica fresco"),
+    "amatista": ("Amatista", ob_orbita, "magenta violeta indigo azul", "Violeta que gira alrededor tuyo", "amatista morado violeta purpura lila cristal"),
+    "desierto": ("Desierto", ob_horizonte, "brasa ambar rosa ciruela", "Arena caliente y noche que llega", "desierto atacama arena duna dunas marte"),
+}
+COLECCION = {"Ambientes": [], "Música": [], "Mi día": []}
+PALABRAS = {}
+for _k2, (_n, _m, _c, _d, _w) in OBRAS.items():
+    _clave = "ob_" + _k2
+    EFECTOS[_clave] = (_n, "", "Ambientes", _d, _t(_c)[:4], _Obra(_m, _t(_c)), .05, False)
+    COLECCION["Ambientes"].append(_clave)
+    PALABRAS[_clave] = _w
+
+
+# ======================================================================
+#  LOS DJ: cada uno tiene su carácter (colores y pasos).  Siguen el ritmo como se mueve alguien que está escuchando
+#  música tranquilo: sin parpadeos, sin apagones.  PULSO: 1 = apenas, 2 = con ritmo, 3 = fiesta.
+# ======================================================================
+PULSO = {"n": 1}
+_HONDURA, _DEMORA = {1: .34, 2: .56, 3: .84}, {1: .20, 2: .10, 3: .045}
+
+PASOS = {   # foco, beats, oído -> 0..1
+    "marea": lambda s, i, b: cerca_de(HONDO[i], 1 - 1.15 * math.cos(2 * math.pi * b / 8), .95),
+    "vaiven": lambda s, i, b: .5 + .5 * (LADO[i] or .3) * math.sin(math.pi * b / 2 - HONDO[i] * .35),
+    "vuelta": lambda s, i, b: (.5 + .5 * math.cos(2 * math.pi * (VUELTA[i] / 6 - b / 8))) ** 1.4,
+    "respira": lambda s, i, b: .5 + .5 * math.cos(math.pi * b / 2 - HONDO[i] * .6),
+    "eco": lambda s, i, b: math.exp(-(((b - HONDO[i] * .34) % 2) / .95) ** 1.3),
+    "cruce": lambda s, i, b: .5 + .5 * math.tanh(2.2 * math.sin(math.pi * b / 2)) * (1 if i % 2 else -1),
+    "bajo": lambda s, i, b: min(1.0, .18 + s.grave * (.45 + .27 * HONDO[i])),
+    "voz": lambda s, i, b: .15 + .85 * math.exp(-(abs((VUELTA[i] - s.donde + 3) % 6 - 3) / 1.15) ** 2) * (.45 + .55 * s.en),
+    "espejo": lambda s, i, b: cerca_de(HONDO[i], 2 * abs((b / 4) % 2 - 1), .8),
+}
+
+
+class _DJ:
+    def __init__(self, pasos, *pals):
+        self.pasos, self.pals = pasos.split(), [_t(p) for p in pals]
+        self._partir()
+
+    def _partir(self):
+        self.t, self.b, self.sal, self.cols = 0.0, 0.0, None, [NEGRO] * (N + 1)
+        self.en = self.grave = self.agudo = self.hay = self.arriba = self.donde = 0.0
+        self.media, self.mudo, self.p, self.gira, self.corre, self.pide = .4, 0.0, 0, 0.0, 0, [0, 0.0]
+
+    def _oir(self, dt):
+        o = OIDO
+        va = lambda de, a, sube, baja: de + (a - de) * (1 - math.exp(-dt / (sube if a > de else baja)))
+        self.en, self.grave, self.agudo = va(self.en, o.energia, .10, .55), va(self.grave, o.bajo, .07, .42), va(self.agudo, o.agudo, .05, .30)
+        suena = o.largo > .045 and o.energia > .03
+        self.mudo = 0.0 if suena else self.mudo + dt
+        self.hay = va(self.hay, 0.0 if self.mudo > 2.5 else 1.0, .6, 2.0)
+        self.media += (o.lenta - self.media) * dt / 25
+        self.arriba = va(self.arriba, max(0.0, min(1.0, (o.lenta - self.media) * 4)), 1.2, 3.0)
+        n, d, P = o.pulso()
+        if o.confianza > .35 and P:
+            while P < .42:                     # la música muy rápida se sigue a la mitad
+                n, d, P = n / 2, d, P * 2
+            self.b += dt / P
+            err = (n + d / P - self.b + .5) % 1 - .5
+            self.b += err * min(1.0, dt * 3.5)     # se acomoda al ritmo sin saltos
+            q = (o.compas() - int(self.b)) % 4
+            self.pide = [q, self.pide[1] + dt if q == self.pide[0] else 0.0]
+            if self.pide[1] > 5:
+                self.corre = q
+        else:
+            self.b += dt / 1.05                    # sin ritmo claro: un vaivén lento
+        notas = getattr(o, "notas", None)
+        if notas is not None and o.energia > .08:
+            j = max(range(12), key=lambda x: notas[x])
+            self.donde += ((j / 2 - self.donde + 3) % 6 - 3) * (1 - math.exp(-dt / .45))
+        self.gira += dt * (1 + 1.4 * self.arriba) / 60
+
+    def _quiere(self):
+        """(color, fuerza) de cada foco, antes de suavizar."""
+        b, largo = self.b + self.corre, 32
+        j, x = int(b // largo), b % largo
+        a, sig = PASOS[self.pasos[j % len(self.pasos)]], PASOS[self.pasos[(j + 1) % len(self.pasos)]]
+        mez = suave(max(0.0, (x - largo + 4) / 4))                    # cada 8 compases cambia de paso, fundiéndose
+        honda = _HONDURA[PULSO["n"]] * (.25 + .75 * self.hay) * (.72 + .28 * self.arriba)
+        pal = self.pals[self.p % len(self.pals)]
+        sal = []
+        for i in range(N + 1):
+            h = a(self, i, b) * (1 - mez) + (sig(self, i, b) * mez if mez else 0)
+            h = .72 * h + .28 * (self.grave if HONDO[i] >= 1 else self.en)
+            c = tinta(pal, self.gira + VUELTA[i] / 9 + .07 * math.sin(math.pi * b / 16 + HONDO[i]), True)
+            chispa = self.agudo * (.10, .2, .35)[PULSO["n"] - 1] * ((int(b * 2) * 5 + i * 3) % 7 < 2)
+            sal.append((funde(c, BLANCO, chispa * .5), 1 - honda * (1 - max(0.0, min(1.0, h)))))
+        return sal
+
+    def paso(self, ahora):
+        dt = ahora - self.t
+        if not 0 <= dt < 1.5:
+            self._partir()
+            dt = .05
+        elif dt < .012:
+            return
+        self.t = ahora
+        self._oir(min(dt, .2))
+        if self.mudo > 1.6 and not getattr(self, "espera", False):
+            self.espera = True
+        elif self.mudo == 0 and getattr(self, "espera", False):       # partió otra canción: otros colores del mismo DJ
+            self.espera, self.p = False, self.p + 1
+        q = self._quiere()
+        if self.sal is None:
+            self.sal = [[list(c), f] for c, f in q]
+        fc, ff = 1 - math.exp(-dt / .9), 1 - math.exp(-dt / _DEMORA[PULSO["n"]])
+        for s, (c, f) in zip(self.sal, q):
+            s[0] = [x + (y - x) * fc for x, y in zip(s[0], c)]
+            s[1] += (f - s[1]) * ff
+        self.cols = [luz(tuple(v * 255 / max(1, max(c)) for v in c), f) for c, f in self.sal]
+
+    def __call__(self, i, t):
+        self.paso(time.time())
+        return self.cols[i]
+
+
+# clave: (nombre, descripción, DJ, alegría, energía, palabras)
+DJS = {
+    "sunset": ("Sunset", "Deep house mirando el mar", _DJ("marea respira vaiven", "naranjo rosa violeta ambar", "ambar coral fucsia indigo"), .65, .45, "house deep sunset ibiza"),
+    "noche": ("Medianoche", "Azul profundo que se mueve con el bajo", _DJ("bajo respira vuelta", "azul indigo cobalto violeta", "cobalto celeste indigo azul"), .25, .4, "techno melodico noche"),
+    "rio": ("Río", "Reggaetón y funk, con sabor", _DJ("vaiven cruce eco", "fucsia naranjo turquesa violeta", "verde oro fucsia celeste"), .8, .8, "reggaeton perreo funk latino rio brasil bad bunny"),
+    "lofi": ("Lo-fi", "Para estudiar o no hacer nada", _DJ("voz respira marea", "violeta cobalto rosa indigo", "ambar rosa violeta coral"), .5, .12, "lofi estudiar chill tranquilo suave"),
+    "neon": ("Neón", "Pop y synth, rosado con celeste", _DJ("vuelta vaiven espejo", "fucsia celeste violeta cobalto", "magenta cobalto rosa agua"), .6, .6, "pop synth ochentas neon"),
+    "seda": ("Terciopelo", "R&B y baladas, rojo vino", _DJ("voz marea respira", "vino fucsia ciruela rosa", "rojo rosa violeta vino"), .35, .2, "rnb balada romantico sensual soul"),
+    "techno": ("Berlín", "Techno elegante, frío y preciso", _DJ("eco vuelta bajo", "cobalto agua indigo cielo", "rojo indigo azul vino"), .2, .8, "techno electronica berlin minimal"),
+    "selva": ("Selva", "Orgánico, verde con dorado", _DJ("bajo voz vuelta", "verde oro turquesa pasto", "turquesa ambar menta verde"), .7, .35, "organico afro afrobeat selva bosque"),
+    "acustico": ("Acústico", "Guitarra y voz, a luz de vela", _DJ("voz respira", "ambar naranjo miel coral", "miel oro naranjo brasa"), .75, .1, "acustico guitarra voz folk piano jazz"),
+    "duelo": ("Rojo y azul", "Dos lados que se contestan", _DJ("vaiven cruce espejo", "rojo azul fucsia indigo", "brasa cobalto rojo azul"), .35, .65, "gamer trap rap rojo azul"),
+}
+
+
+class _DJAuto(_DJ):                            # escucha la canción y le pasa la pieza al DJ que más le pega
+    def __init__(self):
+        super().__init__("respira", "violeta cobalto fucsia indigo")
+        self.cual, self.t_cambio = None, 0.0
+
+    def paso(self, ahora):
+        if .012 <= ahora - self.t < 1.5 and ahora - self.t_cambio > (7 if self.cual is None else 25):
+            al, en = OIDO.vibra()
+            pto = {k: (v[3] - al) ** 2 + (v[4] - en) ** 2 for k, v in DJS.items()}
+            mejor = min(pto, key=pto.get)
+            if self.mudo > 1.5 and self.cual is not None:
+                pass                           # en silencio se queda donde está
+            elif self.cual is None or pto[mejor] < pto[self.cual] - .035:
+                self.cual, self.t_cambio = mejor, ahora
+                self.pasos, self.pals = DJS[mejor][2].pasos, DJS[mejor][2].pals
+        super().paso(ahora)
+
+
+DJ_AUTO = _DJAuto()
+EFECTOS["djx_auto"] = ("DJ inteligente", "", "DJ", "Escucha la canción y elige solo los colores y los pasos", _t("violeta cobalto fucsia"), DJ_AUTO, .04, True)
+COLECCION["Música"].append("djx_auto")
+PALABRAS["djx_auto"] = "dj musica inteligente automatico cancion spotify"
+for _k2, (_n, _d, _dj2, _a, _e, _w) in DJS.items():
+    EFECTOS["djx_" + _k2] = ("DJ " + _n, "", "DJ", _d, _dj2.pals[0][:3], _dj2, .04, True)
+    COLECCION["Música"].append("djx_" + _k2)
+    PALABRAS["djx_" + _k2] = "dj musica " + _w
+
+
+# ---------- Mi día: luces que sirven para algo ----------
+_hx = lambda h: tuple(int(h[j:j + 2], 16) for j in (0, 2, 4))
+VELA_, CALIDA_, SUAVE_, DIA_ = map(_hx, ("ff9357", "ffc489", "ffd1a3", "ffece0"))
+
+
+def md_buenos(i, t):                           # el sol sale en 20 segundos, desde el fondo, y queda luz de día
+    x = t / 20 * 1.5 - (2 - min(2, HONDO[i])) * .25
+    if x >= 1:
+        return DIA_ if HONDO[i] < 2 else tinta(_t("cielo celeste"), .5 + .5 * math.sin(t / 9 + LADO[i]))
+    x = max(0.0, x)
+    return luz(tinta([TINTE["rojo"], TINTE["naranjo"], TINTE["oro"], CALIDA_], x), .25 + .75 * suave(x))
+
+
+def md_despertar(i, t):                        # lo mismo en 10 minutos, para que te despierte la luz
+    x = max(0.0, min(1.0, t / 600 * 1.2 - (2 - min(2, HONDO[i])) * .1))
+    return DIA_ if x >= 1 else luz(tinta([TINTE["rojo"], TINTE["brasa"], TINTE["ambar"], VELA_, SUAVE_], x), .10 + .90 * x)
+
+
+def md_llegue(i, t):                           # la luz entra contigo por la puerta, recorre la pieza y se queda con el color de la hora
+    s = t - HONDO[i] * .75 - (.18 if LADO[i] > 0 else 0)
+    if s <= 0:
+        return luz(TINTE["indigo"], .22)
+    ola = math.exp(-((s - 1.1) / 1.0) ** 2)
+    otra = math.exp(-((t - 5.2 - (2 - min(2, HONDO[i])) * .5) / .9) ** 2)
+    c = funde(tinta(_t("indigo fucsia naranjo"), min(1.0, s / 2.4)), TINTE["oro"], max(ola, .9 * otra))
+    c = luz(c, .30 + .40 * suave(min(1.0, s / 2)) + .30 * max(ola, otra))
+    return funde(c, e_cielo(i, t), suave(max(0.0, min(1.0, (t - 7) / 4))))
+
+
+def md_dormir(i, t):                           # 15 minutos: se va poniendo el sol dentro de la pieza, de la puerta hacia el fondo
+    x = max(0.0, min(1.0, t / 900))
+    f = .62 * (1 - x) ** 1.25 - .06 * (2 - min(2, HONDO[i])) * min(1.0, x * 4)
+    return luz(tinta(_t("ambar naranjo brasa rojo"), x * 1.3 + .05 * math.sin(t / 8 + i)), max(0.0, f * (.94 + .06 * math.sin(t / 5 + HONDO[i])) if x < 1 else 0))
+
+
+def md_siesta(i, t):                           # baja en 3 minutos, te deja dormir, y a los 20 vuelve de a poco
+    if t < 1080:
+        x = min(1.0, t / 180)
+        return luz(tinta(_t("ambar violeta indigo"), x), .7 - .5 * suave(x))
+    x = min(1.0, (t - 1080) / 180)
+    return luz(tinta([TINTE["indigo"], TINTE["coral"], TINTE["ambar"], CALIDA_], x), .2 + .8 * suave(x))
+
+
+_quieto = lambda *c: (lambda i, t: c[(0, 1, 2, 2, 1, 0, 2)[i]])
+MI_DIA = {   # clave: nombre, para qué, función, segundos que dura (0 = se queda), colores de muestra, palabras
+    "md_buenos": ("Buenos días", "Sale el sol en la pieza y queda luz de día", md_buenos, 0, (TINTE["naranjo"], CALIDA_, TINTE["celeste"]), "buenos dias manana levantarse"),
+    "md_llegue": ("Llegué", "La luz te recibe desde la puerta", md_llegue, 0, _t("oro fucsia indigo"), "llegue bienvenida hola casa llegar volvi"),
+    "md_dormir": ("Buenas noches", "Baja en 15 minutos y se apaga sola", md_dormir, 900, _t("ambar brasa rojo"), "buenas noches dormir acostarme sueno"),
+    "md_listo": ("Arreglarme", "Luz pareja y fuerte para vestirte", _quieto(DIA_, DIA_, DIA_), 0, (DIA_, SUAVE_), "arreglarme vestirme espejo maquillaje ropa afeitarme ordenar limpiar"),
+    "md_foco": ("Concentrarme", "Blanco para ver bien y azul al fondo", lambda i, t: SUAVE_ if HONDO[i] < 2 else tinta(_t("cobalto cielo"), .5 + .5 * math.sin(t / 8 + LADO[i])), 0, (SUAVE_, TINTE["cobalto"]), "concentrarme estudiar trabajar computador leer tarea"),
+    "md_leer": ("Leer", "Cálida cerca, suave al fondo", lambda i, t: CALIDA_ if HONDO[i] == 0 else VELA_ if HONDO[i] == 1 else luz(TINTE["ambar"], .55), 0, (CALIDA_, TINTE["ambar"]), "leer libro lectura"),
+    "md_peli": ("Ver una peli", "Oscura cerca y color detrás de la pantalla", lambda i, t: luz(tinta(_t("indigo cobalto violeta"), .5 + .5 * math.sin(t / 11 + LADO[i])), (.24, .42, .80)[int(min(2, HONDO[i]))]), 0, _t("indigo cobalto violeta"), "peli pelicula serie netflix cine tele television"),
+    "md_camara": ("Cámara", "Cara bien iluminada y color de fondo", lambda i, t: SUAVE_ if HONDO[i] == 0 else luz(tinta(_t("fucsia violeta cobalto"), .5 + .4 * math.sin(t / 10) + .3 * LADO[i]), .62 + .3 * (HONDO[i] > 1)), 0, (SUAVE_, TINTE["fucsia"], TINTE["violeta"]), "camara foto fotos selfie video grabar tiktok videollamada historia"),
+    "md_siesta": ("Siesta", "20 minutos, y te despierta de a poco", md_siesta, 1260, _t("ambar violeta indigo"), "siesta descansar descanso"),
+    "md_despertar": ("Despertar lento", "El sol sale en 10 minutos", md_despertar, 600, (TINTE["rojo"], TINTE["ambar"], SUAVE_), "despertar alarma amanecer despertador"),
+}
+for _clave, (_n, _d, _f, _s, _c, _w) in MI_DIA.items():
+    EFECTOS[_clave] = (_n, "", "Mi día", _d, list(_c), _f, .1, False)
+    COLECCION["Mi día"].append(_clave)
+    PALABRAS[_clave] = _w
+    if _s:
+        DURACION[_clave] = _s
+DURACION["md_llegue"] = 12
+CON_BLANCO |= {"md_buenos", "md_listo", "md_foco", "md_leer", "md_camara", "md_despertar"}
+SE_APAGA = {"md_dormir": 15}                   # al terminar, se apagan de verdad
+# ---------- Segunda tanda: cielos que cuentan una historia, tormentas y bosques ----------
+def _nube(i, t, s="nub"):                  # una nube que pasa por delante y tapa un foco a la vez
+    x, r = suceso(s, t, 11, 8)
+    if x is None:
+        return 0.0
+    p = r.uniform(0, 6) + (r.random() < .5 and -3 or 3) * x
+    return math.sin(math.pi * x) * math.exp(-(abs((VUELTA[i] - p + 3) % 6 - 3) / .8) ** 2)
+
+
+def _relampago(s, i, t, cada, dura=1.6, prob=1.0, ancho=.55):
+    """Fuerza 0..1 del relámpago en este foco: un aviso, el golpe y el resplandor que se va."""
+    x, r = suceso(s, t, cada, dura)
+    if x is None or r.random() > prob:
+        return 0.0
+    donde, va = r.randrange(6), r.choice((-1, 1))
+    d = (VUELTA[i] - donde) * va % 6       # la descarga corre hacia un lado
+    d = min(d, (6 - d) * 1.5)
+    s_ = x * dura - d * .06
+    if s_ <= 0:
+        return 0.0
+    golpe = math.exp(-(s_ - .36) / .38) if s_ > .36 else math.exp(-((s_ - .36) / .07) ** 2)
+    return min(1.0, .55 * math.exp(-((s_ - .10) / .06) ** 2) + golpe) * math.exp(-d * ancho)
+
+
+def ob_puesta(o, i, t):                    # el sol baja de verdad: dorado, naranjo, rojo, fucsia, violeta.  Después vuelve
+    s = .5 - .5 * math.cos(2 * math.pi * t / 84 + .9)
+    atras = min(2.0, HONDO[i]) / 2         # al fondo está el horizonte: ahí el color cálido dura más
+    u = s * 1.02 + .26 * (1 - atras) - .20 * atras * (1 - s) + .05 * math.sin(t / 6 + LADO[i] * 1.3)
+    c = tinta(o.pal, u)
+    sol = cerca_de(LADO[i], .7 * math.sin(t / 27), 1.1) * atras
+    f = .66 + .34 * sol * (1 - .5 * s) + .08 * math.sin(t / 3.8 + i * 1.9)
+    if o.extra == "verde":                 # el rayo verde: un segundo, justo cuando el sol se esconde
+        k = t % 84
+        w = math.exp(-((k - 31) / 1.1) ** 2) * (.25 + .75 * atras)
+        c, f = funde(c, TINTE["menta"], w), f + (1 - f) * w
+    return luz(c, f * (1 - .30 * _nube(i, t)))
+
+
+def ob_amanece(o, i, t):                   # noche, una línea de color al fondo, y el sol que sube hasta llenar la pieza
+    s = .5 - .5 * math.cos(2 * math.pi * t / 90 + .5)
+    atras = min(2.0, HONDO[i]) / 2
+    u = s * 1.25 - .34 * (1 - atras) + .05 * math.sin(t / 5 + LADO[i])
+    sol = cerca_de(u, 1.0, .38)
+    return luz(tinta(o.pal, u), (.50 + .24 * s + .28 * sol + .06 * math.sin(t / 3.5 + i * 2)) * (1 - .22 * _nube(i, t, "nua")))
+
+
+def ob_llamas(o, i, t):                    # todo el cielo prendido: las nubes ardiendo por debajo
+    a = nz(f"lla{i}", t / 4.5)
+    ola = .5 + .5 * math.sin(t / 4.8 - HONDO[i] * 1.25 + LADO[i] * .5)
+    return luz(tinta(o.pal, .62 * a + .38 * ola + .12 * math.sin(t / 13)), .66 + .34 * ola ** 1.3 - .10 * a)
+
+
+def ob_sol_tormenta(o, i, t):              # el sol se cuela por abajo mientras arriba se arma la tormenta
+    atras = min(2.0, HONDO[i]) / 2
+    u = atras * .95 + .16 * math.sin(t / 8 + LADO[i]) * (1 - .5 * atras)
+    c, f = tinta(o.pal[:4], u), .56 + .34 * atras * (.75 + .25 * math.sin(t / 5 + LADO[i])) + .12 * nz(f"st{i}", t / 3)
+    w = _relampago("sto", i, t, 10) * (1 - .55 * atras)
+    return luz(funde(c, o.pal[4], w), f + (1 - f) * w)
+
+
+def ob_electrica(o, i, t):                 # se arma, revienta y se calma; las descargas corren de foco en foco
+    e = .5 - .5 * math.cos(2 * math.pi * t / 52 + 1.6)
+    c = tinta(o.pal[:3], .5 + .5 * math.sin(t / 6 + HONDO[i] * .9 + LADO[i] * .7))
+    f = .50 + .24 * nz(f"el{i}", t / (3.4 - 1.4 * e)) - .08 * e
+    a = _relampago("ela", i, t, 6.5, 1.6, .35 + .65 * e, .42)
+    b = _relampago("elb", i, t, 9, 1.5, .25 + .6 * e, .7)
+    lejos = .30 * e * max(0.0, math.sin(t * .9) * math.sin(t * .37 + 1)) ** 2 * (HONDO[i] >= 1)      # resplandor adentro de la nube
+    w = min(1.0, a + (1 - a) * .8 * b)
+    c = funde(funde(c, o.pal[3], lejos), o.pal[3] if b > a else o.pal[4], w)
+    f += lejos * .3
+    return luz(c, f + (1 - f) * w)
+
+
+def ob_granizo(o, i, t):                   # golpecitos de hielo por toda la pieza; a ratos se deja caer con todo
+    e = .5 - .5 * math.cos(2 * math.pi * t / 26 + 2)
+    c = tinta(o.pal[:3], .5 + .5 * math.sin(t / 7 + HONDO[i] + LADO[i] * .6))
+    f, w = .44 + .14 * nz(f"gr{i}", t / 2.5), 0.0
+    for j, cada in enumerate((1.0, 1.7)):
+        n = t / cada + .37 * i + j * .5
+        r = azar(f"pi{i}{j}", int(n))
+        if r.random() < .25 + .7 * e:
+            s = (n % 1) * cada - r.random() * cada * .35
+            if s > -.12:
+                w = max(w, (math.exp(-((s) / .06) ** 2) if s < 0 else math.exp(-s / .24)) * (.30 + .45 * r.random()))
+    g = _relampago("gra", i, t, 15) * .85
+    w = max(w, g)
+    return luz(funde(c, o.pal[3], w), f + (1 - f) * w)
+
+
+def ob_nieve(o, i, t):                     # copos grandes que bajan lento, desde el fondo hasta la puerta
+    c, w = tinta(o.pal[:3], .5 + .5 * math.sin(t / 12 + HONDO[i] * .8 + LADO[i])), 0.0
+    for j in range(3):
+        x, r = suceso(f"ni{j}", t, 5 + j * 1.3, 4.6)
+        if x is not None:
+            lado = r.choice((-1, 1)) * math.cos(x * 3)
+            w = max(w, cerca_de(HONDO[i], 3.1 - 4.4 * x, .6) * cerca_de(LADO[i], lado, 1.2))
+    return luz(funde(c, o.pal[3], .9 * w), .50 + .12 * nz(f"nv{i}", t / 4) + .38 * w)
+
+
+def ob_huracan(o, i, t):                   # el viento da vueltas, con rachas
+    racha = nz("rac", t / 4)
+    a = 2 * math.pi * (VUELTA[i] / 6 - t / 9 - .25 * math.sin(t / 7))
+    b = (.5 + .5 * math.cos(a)) ** 1.5
+    w = _relampago("hur", i, t, 13) * .9
+    f = .42 + (.36 + .22 * racha) * b
+    return luz(funde(tinta(o.pal[:3], .75 * b + .25 * nz(f"hu{i}", t / 2)), o.pal[3], w), f + (1 - f) * w)
+
+
+def ob_escampa(o, i, t):                   # tormenta, se abre el cielo, sale el sol y aparece el arcoíris
+    k = (t / 72) % 1
+    atras = min(2.0, HONDO[i]) / 2
+    abre, arco = suave(max(0.0, min(1.0, (k - .34 + .10 * atras) / .12))), suave(max(0.0, min(1.0, (k - .56) / .10)))
+    fin = suave(max(0.0, min(1.0, (k - .90) / .10)))
+    w = _relampago("esc", i, t, 8) * (1 - abre)
+    gris = luz(funde(tinta(o.pal[:2], .5 + .5 * math.sin(t / 7 + i)), TINTE["luna"], w), .50 + .18 * nz(f"ec{i}", t / 2.5) + .3 * w)
+    sol = luz(tinta(_t("ambar oro miel"), .5 + .5 * math.sin(t / 5 + i)), .80 + .20 * math.sin(t / 3 + HONDO[i]) ** 2)
+    iris = luz(tinta(_t("rojo naranjo oro verde celeste violeta"), VUELTA[i] / 6 + t / 60, True), .92 + .08 * math.sin(t / 2.6 + i))
+    return funde(funde(funde(gris, sol, abre), iris, arco), gris, fin)
+
+
+def ob_cascada(o, i, t):                   # agua que cae sin parar, del fondo hacia la puerta
+    a = nz(f"ca{LADO[i]}", t * 1.15 + HONDO[i] * 1.2)
+    b = nz(f"cb{LADO[i]}", t * .5 + HONDO[i] * .6)
+    return luz(funde(tinta(o.pal[:3], .6 * b + .25 * HONDO[i] / 2), o.pal[3], .75 * a ** 2), .48 + .46 * a ** 1.3)
+
+
+def ob_niebla(o, i, t):                    # la niebla avanza entre los árboles y al fondo aparece el sol
+    a = nz("nie", t / 5 + HONDO[i] * .55 + LADO[i] * .2)
+    w = cerca_de(HONDO[i], 2, .9) * (.5 + .5 * math.sin(t / 9)) ** 2
+    return luz(funde(tinta(o.pal[:3], a), o.pal[3], .85 * w), .48 + .32 * a + .20 * w)
+
+
+def ob_volcan(o, i, t):                    # la tierra late, y cada tanto hace erupción
+    x, r = suceso("vol", t, 17, 8)
+    c, f = tinta(o.pal[:3], .15 + .5 * nz(f"vo{i}", t / 2.2)), .44 + .22 * nz(f"vp{i}", t / 2.6) + .08 * math.sin(t * 1.1) ** 2
+    if x is not None:
+        s = x * 8 - (2 - min(2.0, HONDO[i])) * .55
+        w = math.exp(-((s - .6) / .42) ** 2) if 0 < s < .6 else math.exp(-(s - .6) / 2.1) * (.75 + .25 * nz(f"vq{i}", t * 2)) if s >= .6 else 0.0
+        c, f = funde(c, o.pal[3], w), f + (1 - f) * w
+    return luz(c, f)
+
+
+def ob_estrellas(o, i, t):                 # noche de cerro: estrellas que titilan y una fugaz que cruza la pieza
+    c = tinta(o.pal[:3], .5 + .5 * math.sin(t / 13 + HONDO[i] * .9 - LADO[i] * .5))
+    x, _ = suceso(f"tt{i}", t, 6, 2.2)
+    w = .45 * math.sin(math.pi * x) ** 2 if x is not None else 0.0
+    x, r = suceso("fug", t, 8, 3)
+    if x is not None:
+        d = (VUELTA[i] - r.randrange(6)) * r.choice((-1, 1)) % 6 * .16
+        s = x * 3 - d
+        if d < .7 and s > 0:
+            w = max(w, math.exp(-((s - .25) / .12) ** 2) if s < .25 else math.exp(-(s - .25) / .5))
+    return luz(funde(c, o.pal[3], w), .44 + .08 * nz(f"es{i}", t / 4) + .46 * w)
+
+
+OBRAS2 = {
+    # atardeceres y amaneceres
+    "llamas": ("Cielo en llamas", ob_llamas, "fucsia rojo brasa naranjo oro", "Todas las nubes prendidas, rojo y naranjo", "llamas cielo fuego arrebol nubes atardecer fuerte"),
+    "mar": ("Atardecer en el mar", ob_puesta, "oro naranjo rojo fucsia violeta indigo", "El sol baja de dorado a violeta", "atardecer mar puesta sol ocaso playa"),
+    "rosado": ("Mar rosado", ob_puesta, "ambar coral rosa fucsia magenta violeta", "Un atardecer completo en rosados", "rosado rosada atardecer pink"),
+    "tropical": ("Atardecer tropical", ob_puesta, "oro coral fucsia violeta cobalto turquesa", "Coral, fucsia y al final turquesa", "tropical atardecer caribe isla hawaii"),
+    "rayoverde": ("Rayo verde", ob_puesta, "oro ambar naranjo rojo ciruela indigo", "Justo al esconderse el sol, un destello verde", "verde atardecer raro magia", "verde"),
+    "solrojo": ("Sol rojo", ob_puesta, "naranjo brasa rojo vino ciruela", "Rojo intenso hasta que anochece", "rojo atardecer intenso sangre"),
+    "soltormenta": ("Sol y tormenta", ob_sol_tormenta, "indigo violeta coral ambar luna", "Naranjo al fondo, relámpagos encima", "atardecer tormenta nubes dramatico"),
+    "cordillera": ("Amanecer en la cordillera", ob_amanece, "indigo violeta rosa naranjo oro", "La luz asoma detrás de los cerros", "amanecer cordillera andes cerro montana santiago"),
+    "alba": ("Amanecer en el mar", ob_amanece, "azul cobalto fucsia coral ambar", "Del azul de la noche al sol saliendo", "amanecer mar alba aurora manana"),
+    "primera": ("Primera luz", ob_amanece, "cobalto celeste rosa miel oro", "Celeste, rosado y sol suave", "amanecer primera luz suave temprano"),
+    # tormentas y naturaleza
+    "electrica": ("Tormenta eléctrica", ob_electrica, "indigo azul violeta luna hielo", "Crece, revienta en rayos y se calma", "electrica tormenta rayos rayo relampagos truenos fuerte"),
+    "granizo": ("Tormenta de granizo", ob_granizo, "cobalto indigo cielo luna", "Golpecitos de hielo que caen cada vez más", "granizo tormenta hielo piedras granizada"),
+    "tbosque": ("Tormenta en el bosque", ob_tormenta, "verde turquesa cobalto luna", "Hojas verdes y rayos entre los árboles", "tormenta bosque lluvia sur"),
+    "huracan": ("Huracán", ob_huracan, "azul cobalto agua luna", "Viento que da vueltas, con rachas", "huracan viento ciclon tornado temporal"),
+    "nevazon": ("Nevazón", ob_nieve, "azul cobalto hielo luna", "Copos grandes que bajan lento", "nieve nevazon nevar copos invierno navidad"),
+    "escampa": ("Después de la lluvia", ob_escampa, "cobalto indigo", "Tormenta, sol y arcoíris", "arcoiris escampa despues lluvia sol"),
+    "bosquealba": ("Bosque al amanecer", ob_bosque, "menta turquesa verde ambar", "Rayos de sol entre los árboles", "bosque amanecer rayos sol manana"),
+    "cascada": ("Cascada", ob_cascada, "turquesa agua celeste luna", "Agua que cae sin parar", "cascada catarata agua rio salto"),
+    "niebla": ("Niebla", ob_niebla, "turquesa menta hielo miel", "Avanza entre los árboles y asoma el sol", "niebla neblina bruma chiloe"),
+    "volcan": ("Volcán", ob_volcan, "vino rojo brasa oro", "La tierra late y hace erupción", "volcan erupcion villarrica lava explosion"),
+    # mar y noche
+    "arrecife": ("Arrecife", ob_agua, "celeste turquesa fucsia oro", "Agua turquesa con peces de colores", "arrecife coral corales peces snorkel buceo"),
+    "fondo": ("Bajo el agua", ob_agua, "azul cobalto cielo agua", "Rayos de sol que bajan por el azul", "bajo agua fondo buceo profundo azul"),
+    "estrellas": ("Lluvia de estrellas", ob_estrellas, "azul indigo violeta luna", "Titilan, y de repente cruza una fugaz", "estrellas fugaz fugaces cielo elqui noche"),
+}
+for _k2, (_n, _m, _c, _d, _w, *_x) in OBRAS2.items():
+    _clave = "ob_" + _k2
+    EFECTOS[_clave] = (_n, "", "Ambientes", _d, _t(_c)[:4], _Obra(_m, _t(_c), *_x), .05, False)
+    COLECCION["Ambientes"].append(_clave)
+    PALABRAS[_clave] = _w
+EN_ORDEN = [(g, ["ob_" + x for x in v.split()]) for g, v in (
+    ("Atardeceres y amaneceres", "llamas mar rosado cordillera tropical soltormenta ipanema alba angeles rayoverde solrojo primera desierto"),
+    ("Bosques y tormentas", "electrica bosque granizo tbosque bosquealba tormenta volcan huracan escampa cascada nevazon niebla aurora selva fogata luciernagas lava"),
+    ("Playa y mar", "bora surf arrecife fondo beachclub marnoche hielo"),
+    ("Noche y ciudad", "miami estrellas tokio medianoche ruta galaxia lluvia eclipse"),
+    ("Elegantes", "whisky orquidea duelo rosas velas amatista"))]
+
+
+# ---------- Estudiar: cuánta luz y de qué color el fondo.  Lo blanco no se mueve, para no distraer ----------
+ESTUDIO = {}
+for _nivel, (_cer, _med, _fon) in {"poca": ((VELA_, .60), (VELA_, .36), .40), "media": ((CALIDA_, .86), (SUAVE_, .80), .66), "harta": ((DIA_, 1), (DIA_, 1), 1)}.items():
+    for _col, _pal in {"blanco": None, "azul": "cobalto cielo", "verde": "turquesa menta", "violeta": "violeta indigo", "ambar": "ambar naranjo", "rosado": "fucsia rosa"}.items():
+        def _est(i, t, a=_cer, b=_med, f=_fon, p=_pal):
+            h = HONDO[i]
+            return luz(*a) if h == 0 else luz(*b) if h == 1 else luz(tinta(_t(p), .5 + .5 * math.sin(t / 14 + LADO[i])), f) if p else luz(a[0], f)
+        _clave = f"est_{_nivel}_{_col}"
+        ESTUDIO[_clave] = 1
+        EFECTOS[_clave] = ("Estudiar", "", "Mi día", {"poca": "Poca luz", "media": "Luz media", "harta": "Harta luz"}[_nivel] + (f", fondo {_col.replace('ambar', 'ámbar')}" if _pal else ", todo blanco"),
+                           [_cer[0], _t(_pal)[0] if _pal else _med[0]], _est, .1, False)
+CON_BLANCO |= set(ESTUDIO)
+DIRECTO = {k for l in COLECCION.values() for k in l} | set(ESTUDIO) | {"pintar"}
+PALABRAS["cielo"] = "hora automatico ahora sol"
+
+
+def es_directo(modo):
+    r = MIO.get("receta") if modo == "mi_efecto" else None
+    return modo in DIRECTO or bool(r and r.get("clave") in DIRECTO) or (modo == "mi_efecto" and MIO["mov"] == "Fijo")
+
+
 def ajuste_recomendado(k):
     """(velocidad, brillo) con que parte cada efecto.  Todos parten a tope; los de dormir ya vienen bajos (ver BAJITOS)."""
     return AJUSTE_REC.get(k, (100, 100))[0], 100
@@ -6733,16 +9795,53 @@ def ajuste_recomendado(k):
 #  - el color de cada foco se hace un poco más puro, sin bajarle la fuerza;
 #  - los focos a media fuerza suben (lo apagado sigue apagado), y si todo el efecto es bajito, sube entero.
 # Los que son para dormir no se tocan: esos tienen que ser bajos.
-BAJITOS = {"p_buenas_noches": 100, "p_despertar": 100, "es_dormirse": 70, "es_celu_f": 70, "es_bano_f": 60, "es_peli_f": 85, "es_hora": 100, **dict.fromkeys(BAJOS_500, 100)}   # clave -> fuerza %
+BAJITOS = {"p_buenas_noches": 100, "p_despertar": 100, "es_dormirse": 70, "es_celu_f": 70, "es_bano_f": 60, "es_peli_f": 85, "es_hora": 100, "cielo": 100, **dict.fromkeys(BAJOS_500, 100)}   # clave -> fuerza %
 POT = {}
+
+
+def _puro(c):
+    """En la ampolleta los colores con algo de blanco se ven pálidos: se les saca, sin cambiar el tono ni la fuerza.  Los blancos se quedan."""
+    m, n = max(c), min(c)
+    if m <= 0 or n / m > .5:
+        return c
+    q = .85 * n * min(1.0, (.5 - n / m) / .12)
+    return tuple((v - q) * m / (m - q) for v in c)
+
+
+def _fuerte(x):
+    """Cuánto de su tope da un foco.  Lo apagado sigue apagado, pero lo que está a media fuerza sale casi entero: .1 -> .27, .2 -> .49, .5 -> .88 (con 6 quedaba todo parejo y sin gracia)"""
+    return 1 - (1 - max(0.0, min(1.0, x))) ** 3
+
+
+def _azul(c):
+    """Deja cada color con toda la luz que puede dar la ampolleta, sin ponerlo pálido: sube el color del medio y le da cuerpo al azul."""
+    r, g, b = _azul_puro(c)
+    m, n = max(r, g, b), min(r, g, b)
+    if m <= 0 or n / m > .5:
+        return (r, g, b)
+    return tuple(m * (v / m) ** .84 if n < v < m else v for v in (r, g, b))
+
+
+def _azul_puro(c):
+    """El azul puro es el color que menos alumbra en una ampolleta.  Con una pizca de verde se ve igual de azul y bastante más fuerte."""
+    r, g, b = c
+    if b <= 0 or b < g or r > .35 * b:
+        return c
+    return (r, max(g, .13 * b * (1 - r / (.35 * b))), b)
+
+
+LUZ = {"si": 0}                            # "Más luz": 1 = los dos focos de cerca pasan a luz blanca, 2 = los cuatro de cerca, sea cual sea el efecto
+LUZ_CERCA = {1: dict.fromkeys((0, 5), (255, 196, 137)), 2: dict.fromkeys((0, 1, 4, 5), (255, 209, 163))}
 
 
 def a_la_pieza(cols, modo):
     """Los colores de los focos (todos juntos) -> lo que se le manda a cada ampolleta."""
+    if es_directo(modo):                                               # la colección ya viene con su luz bien repartida
+        return [_azul(c) for c in cols]
     if modo in BAJITOS:
         return [escala(c, BAJITOS[modo] / 100) for c in cols]
     if modo in CON_SOMBRA:
-        return [tuple(255 * (max(c) / 255) ** .55 * (max(0.0, v) / max(c)) ** 1.15 for v in c) if max(c) > 0 else NEGRO for c in cols]
+        return [_azul(_puro(tuple(255 * _fuerte(max(c) / 255) * (max(0.0, v) / max(c)) ** 1.15 for v in c))) if max(c) > 0 else NEGRO for c in cols]
     ahora, tope = time.time(), max(max(c) for c in cols) / 255
     antes, t0 = POT.get(modo, (0.0, 0.0))                              # cada efecto lleva su cuenta, así se pueden mezclar dos
     if not 0 <= ahora - t0 < 2:
@@ -6750,12 +9849,15 @@ def a_la_pieza(cols, modo):
     tope = max(tope, .4, antes * math.exp(-max(0.0, min(1.0, ahora - t0)) / 12))      # recuerda lo más fuerte de los últimos segundos
     POT[modo] = (tope, ahora)
     sube, g = 1 / tope, 1.0 if EFECTOS[modo][2] == "Para el día a día" or EFECTOS[modo][2] in GRUPOS_DIA else 1.2
-    e = .8 if EFECTOS[modo][7] else .62
+    e = .8 if EFECTOS[modo][7] else .25
+    limpio = (lambda c: c) if g == 1.0 or modo in CON_BLANCO else _puro
     sale = []
     for c in cols:
         m = max(c)
         p = min(1.0, m / 255 * sube) ** e * min(1.0, m / 4) if m > 0 else 0
-        sale.append(tuple(255 * p * (max(0.0, v) / m) ** g for v in c) if m > 0 else NEGRO)
+        if not EFECTOS[modo][7]:                                       # los de música sí necesitan subir y bajar
+            p = _fuerte(m / 255 * sube)
+        sale.append(_azul(limpio(tuple(255 * p * (max(0.0, v) / m) ** (1 if modo in CON_BLANCO else g) for v in c))) if m > 0 else NEGRO)
     return sale
 
 
@@ -6772,6 +9874,8 @@ def colores_pieza(modo, t, brillo):
         return a_la_pieza(cols, modo)
     r = MIO.get("receta") if modo == "mi_efecto" else None
     cols = colores_receta(r, t, crudos) if r else crudos(EFECTOS[modo][5], t, modo)
+    if LUZ["si"] and modo not in ("pintar", "tocar") and modo not in DURACION and not (r and (r["tipo"] == "turnos" or r.get("clave") in DURACION)):
+        cols = [LUZ_CERCA[LUZ["si"]].get(i, c) for i, c in enumerate(cols)]
     return [tuple(int(max(0, min(255, round(v * brillo)))) for v in c) for c in cols]
 
 
@@ -6827,6 +9931,8 @@ def con_colores(k, cols):
         return fn
     if k in COREO_DE and not COREO_DE[k][1]:
         return lambda i, t: cols[k_(i) % len(cols)]
+    if isinstance(fn, _Obra):
+        return fn.con(cols)
     if isinstance(fn, _Variante):
         otra = _Variante(fn.mov, cols)
         otra.vel, otra.des, otra.orden = fn.vel, fn.des, fn.orden
@@ -6862,7 +9968,7 @@ def fabricar_receta(r, colores):
         return muestra
     k = r["clave"]
     base = _fabricar_mio(colores, k[1:]) if k[0] == "@" else con_colores(k, colores)
-    apura = (2.5 if k[1:] in MOV_TRANQUILOS else 1.0) if k[0] == "@" else rapidez_modo(k)
+    apura = (2.5 if k[1:] in MOV_TRANQUILOS else .5 if k[1:] in CLASE_VIVA else 1.0) if k[0] == "@" else rapidez_modo(k)
 
     def fn(i, t):
         f = k_(i)
@@ -6915,7 +10021,7 @@ def grados_blanco(modo, rgb):
     m = max(rgb)
     if modo == "mi_efecto" and (MIO.get("receta") or {}).get("clave") in EFECTOS:
         modo = MIO["receta"]["clave"]                                  # una luz perfeccionada usa el blanco igual que la original
-    if m < 12 or not (modo in FIJOS or modo in CON_BLANCO or EFECTOS[modo][2] == "Para el día a día"):
+    if m < 12 or not (modo in FIJOS or modo in CON_BLANCO or EFECTOS[modo][2] == "Para el día a día" or LUZ["si"]):
         return 0, 100
     r, g, b = [v * 255 / m for v in rgb]
     mejor = (99, 0)
@@ -6971,10 +10077,10 @@ SIN_APURAR = {"p_buenas_noches", "p_despertar"}
 
 def rapidez_modo(m):
     if m == "mi_efecto":
-        return 2.5 if MIO["mov"] in MOV_TRANQUILOS else 1.0
+        return 2.5 if MIO["mov"] in MOV_TRANQUILOS else .5 if MIO["mov"] in CLASE_VIVA else 1.0
     if m in EFECTOS and EFECTOS[m][2] in GRUPOS_TRANQUILOS and m not in SIN_APURAR:
         return 2.5
-    return 1.0
+    return CALMA.get(m, 1.0)
 
 
 def tiempo_efecto():
@@ -6997,6 +10103,8 @@ def leer_ajustes():
     ESTADO["brillo"] = max(0.03, min(1.0, float(a.get("brillo", 100)) / 100))
     ESTADO["mic"] = (a.get("mic", "mac"), a.get("mic_t", 0))
     quieto = bool(a.get("quieto", False))
+    PULSO["n"] = max(1, min(3, int(a.get("pulso", 1))))
+    LUZ["si"] = max(0, min(2, int(a.get("luz", 0))))
     if quieto != bool(ESTADO.get("quieto")):
         ESTADO["t_base"], ESTADO["t_ref"] = tiempo_efecto(), time.time()
         ESTADO["quieto"] = quieto
@@ -7023,6 +10131,7 @@ class Luz:
         self.desde, self.modo = NEGRO, None
         self.ordenes, self.t_orden, self.ultimo_pulso, self.fallas = 0, 0.0, 0.0, 0
         self.nivel, self.fundia = 100, False   # brillo propio de la ampolleta
+        self.anota = 0.0
         self.mandados = self.llegaron = 0      # para saber si se están perdiendo colores
 
     async def asegurar(self):
@@ -7053,6 +10162,8 @@ class Luz:
             return False
 
     def _aviso(self, _, datos):
+        if time.time() < self.anota and not (datos[1] == 0x01 or datos[0] == 0x33 and datos[1] == 0x05):
+            print(f"  {self.nombre} contesta: {bytes(datos).hex(' ')}", flush=True)
         if len(datos) > 1 and datos[0] == 0x33 and datos[1] == 0x05:
             self.llegaron += 1                 # la ampolleta confirma cada color que recibe
         if len(datos) < 3 or datos[0] != 0xAA or datos[1] != 0x01:
@@ -7155,7 +10266,7 @@ async def director():
                 if not (luz.cliente and luz.estaba and luz.cliente.is_connected):
                     continue
                 if luz.lugar == TV:                            # la tele se desconecta si le mandamos demasiado
-                    if ahora - t_tele < 0.25:
+                    if ahora - t_tele < 0.8:
                         continue
                     t_tele = ahora
                 await atender(luz, cols, ahora)
@@ -7233,6 +10344,11 @@ class _Ordenes(asyncio.DatagramProtocol):
                 poner_pintura(d["pintar"])
             if "tocar" in d:
                 tocar(int(d["tocar"][0]), d["tocar"][1])
+            if "preguntar" in d:               # para medir: manda algo a una luz y anota lo que contesta
+                for l in LUCES:
+                    if l.lugar == d["luz"] and l.cliente:
+                        l.anota = time.time() + 3
+                        asyncio.ensure_future(l.mandar(*[paquete(bytes.fromhex(x)) for x in d["preguntar"]]))
         except Exception:
             pass
 

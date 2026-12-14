@@ -3,59 +3,38 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Dormitorio">
-<meta name="theme-color" content="#15111c">
-<title>Dormitorio Dany</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Syne:wght@700;800&display=swap">
-<link rel="stylesheet" href="estilo.css?v=22">
-</head><body>
-<header id="sala">
-  <canvas id="foto" aria-hidden="true"></canvas>
-  <div id="dedos"></div>
-  <div class="arriba"><span>Dormitorio Dany</span><button id="bTemp">Timer</button></div>
-  <div class="titular">
-    <h1 id="ahora" aria-live="polite">Luces apagadas</h1>
-    <p id="detalle"></p>
-    <div id="modos"></div>
-  </div>
-</header>
+<meta name="theme-color" content="#0c1a22">
+<meta name="referrer" content="no-referrer">
+<title>Dormitorio</title>
+<link rel="preconnect" href="https://assets.mixkit.co">
+<link rel="stylesheet" href="estilo.css?v=36c">
+</head><body class="saluda">
+<div id="vista" aria-hidden="true"><video id="v0" muted playsinline preload="auto"></video><video id="v1" muted playsinline preload="auto"></video><div id="velo"></div></div>
+<div id="saludo"><div><span id="holaGrande"></span><form id="fNombre" hidden><input id="suNombre" type="text" maxlength="20" autocomplete="given-name" enterkeyhint="go" aria-label="Tu nombre" placeholder="Tu nombre"><button>Entrar</button></form></div></div>
 <main>
-  <div id="aviso" role="alert" hidden></div>
+  <header>
+    <div id="botones"><button id="bAjustes" aria-label="Ajustes"><svg viewBox="0 0 24 24"><path d="M4 8h9M17 8h3M4 16h3M11 16h9M15 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM9 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/></svg></button></div>
+    <h1 id="hola">Hola</h1><p id="resumen"></p>
+    <form id="fPide"><input id="pide" type="text" maxlength="80" autocomplete="off" enterkeyhint="go" aria-label="Pídele algo a tu pieza" placeholder="Pídele algo: bosque morado"><button aria-label="Pedir"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
+    <p id="respuesta" role="status"></p>
+  </header>
+  <p id="aviso" role="alert" hidden></p>
   <div id="conexion" hidden><div id="focos"></div><button id="bConectar">Conectar</button></div>
-  <p id="cargando" hidden>Preparando las luces. La primera vez demora un poquito.</p>
-  <div id="juegos">
-    <button id="jInventar">Inventa una</button>
-    <button id="jPerf">Perfeccionar</button>
-    <button id="jMezcla">Mezclar dos</button>
-    <button id="jFoto">De una foto</button>
-    <button id="jDos">Nuestra luz</button>
-    <button id="jNoche">Mi noche</button>
-    <button id="jPintar" aria-pressed="false">Pintar</button>
-    <button id="jTocar" aria-pressed="false">Tocar</button>
+  <p id="cargando" hidden>Preparando las luces. La primera vez demora un poco.</p>
+  <div id="dos">
+    <button id="momento" aria-pressed="false"><b id="momNom"></b><span id="momTxt"></span></button>
+    <button id="cielo" aria-pressed="false"><b>Según la hora</b><span id="cieloTxt"></span><span id="dia"><span id="franja"></span><span id="marca"></span></span></button>
   </div>
-  <div id="panel" hidden></div>
-  <nav id="pestanas" aria-label="Tipos de luz"></nav>
-  <div id="lista"></div>
-  <div id="oreja" hidden><h3>Escuchar con</h3><div class="dos"><button data-o="mac">Mac</button><button data-o="iphone">iPhone</button></div><p id="orejaTxt" aria-live="polite"></p></div>
-  <section id="crear" hidden>
-    <h2>Ármala a mano</h2><p class="sub">Hasta 6 colores, en orden, y cómo se mueven</p>
-    <h3>Colores</h3><div id="paleta"></div>
-    <h3>Los tuyos <span id="nsel"></span></h3><div id="elegidos"></div>
-    <h3>Movimiento</h3><div id="movs"></div>
-    <button id="prenderMio">Prender</button>
-  </section>
-  <div id="pie">
-    <label for="buscar">Buscar entre todas, también las escondidas</label>
-    <input id="buscar" type="search" placeholder="rojo, Bora Bora, triángulos" autocomplete="off" enterkeyhint="search">
-    <button id="bAuto">Que vaya cambiando solo</button>
-  </div>
+  <div id="tabs" role="tablist" aria-label="Qué quieres poner"><button role="tab" data-v="Ambientes">Ambientes</button><button role="tab" data-v="Música">Música</button><button role="tab" data-v="Mi día">Mi día</button><button role="tab" data-v="A mi gusto">A mi gusto</button></div>
+  <div id="panel" role="tabpanel"></div>
 </main>
-<div id="eligiendo" role="status" hidden><span id="eligeTxt"></span><button id="eligeNo">Cancelar</button></div>
-<footer id="dock">
-  <div class="sl" id="filaVel" hidden><label for="velocidad">Velocidad</label><input type="range" id="velocidad" min="20" max="300" step="5"><output id="vv"></output><button id="bQuieto">Detener</button></div>
-  <div class="sl"><label for="brillo">Intensidad</label><input type="range" id="brillo" min="3" max="100"><output id="vb"></output><button id="stop">Apagar</button></div>
-  <button id="bReset" hidden>Poner a tope</button>
+<footer id="barra">
+  <i id="punto"></i><div id="nombre"><b id="ahora" aria-live="polite">Todo apagado</b><small id="sub"></small></div>
+  <button id="fav" aria-label="Favorita" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="m12 4 2.400 5 5.500.7-4 3.800 1 5.500-4.900-2.700L7.100 19l1-5.500-4-3.800 5.500-.7Z"/></svg></button>
+  <button id="bLuz" aria-pressed="false">Más luz</button>
+  <div id="nivel"><input type="range" id="brillo" min="3" max="100" value="100" aria-label="Intensidad"><output id="vb" for="brillo"></output></div>
+  <button id="energia" aria-label="Prender"><svg viewBox="0 0 24 24"><path d="M12 4v8M7.500 7a7 7 0 1 0 9 0"/></svg></button>
 </footer>
-<div id="hoja" hidden><div class="caja" role="dialog" aria-modal="true" aria-labelledby="hT"><h2 id="hT"></h2><p class="sub" id="hP"></p><div id="hO"></div><button id="hC">Cerrar</button></div></div>
-<script src="ui.js?v=22"></script><script src="taller.js?v=22"></script><script src="motor.js?v=22"></script><script>arrancar()</script>
+<div id="hoja" hidden><div id="hCaja" role="dialog" aria-modal="true" aria-labelledby="hTit"><div class="fila"><h2 id="hTit"></h2><button id="hListo">Listo</button></div><div id="hCuerpo"></div></div></div>
+<script src="ui.js?v=36c"></script><script src="motor.js?v=36c"></script><script>arrancar()</script>
 </body></html>
