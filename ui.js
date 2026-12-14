@@ -1,6 +1,6 @@
 "use strict";
 // Dormitorio: la página.  Cómo se manejan las luces lo sabe motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION = '38';
+const VERSION = '39';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -204,7 +204,7 @@ const memo = {}; function familia(g) {
 }
 function pintaTab() {
   if (!D) return;
-  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === TAB));
+  document.querySelectorAll('#tabs button').forEach(b => { if (Motor.nube && b.dataset.v === 'Música') b.textContent = 'Solas'; b.setAttribute('aria-selected', b.dataset.v === TAB); });
   let h = '';
   if (TAB === 'Ambientes') {
     const tuyas = MIAS.map((g, i) => tarjeta('mia:' + i, g.nombre, '', [0, 1, 2, 3, 4, 5].map(j => g.cols[j % g.cols.length]))).join('') + FAV.filter(k => D.efectos[k]).map(k => tarjeta(k, D.efectos[k][0].split(' · ')[0])).join('');
@@ -212,6 +212,8 @@ function pintaTab() {
       const { nuevas, resto } = familia(g), n = ABRE[g] || (nuevas.length ? 0 : 8), falta = resto.length - n;
       return `<h2>${g}</h2><div class="grilla">${nuevas.map((k, j) => deColeccion(k, !j, !j)).join('')}${resto.slice(0, n).map(k => tarjeta(k, D.efectos[k][0].split(' · ')[0])).join('')}</div>${falta > 0 ? `<button class="vermas" data-g="${g}">Mostrar más</button>` : ''}`;
     }).join('');
+  } else if (TAB === 'Música' && Motor.nube) {
+    h = hacerVivas();
   } else if (TAB === 'Música') {
     h = `<div class="fila pulso"><span>Movimiento</span><div class="seg" id="pulso">${[[1, 'Apenas'], [2, 'Con ritmo'], [3, 'Fiesta']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === (+S.pulso || 1)}">${t}</button>`).join('')}</div></div><div class="grilla">${D.coleccion['Música'].map((k, j) => deColeccion(k, true, !j)).join('')}</div><p class="nada" id="oigo"></p>`;
   } else if (TAB === 'Mi día') {
@@ -222,6 +224,13 @@ function pintaTab() {
       <div class="grilla">${D.coleccion['Mi día'].filter(k => k !== 'md_foco').map(k => deColeccion(k, true)).join('')}</div>` + (Motor.despertar ? `<div class="fila alarma"><div><b>Despertarme con luz</b><small>Parte 10 minutos antes. Necesita el Mac prendido.</small></div><input type="time" id="hDesp" aria-label="Hora de despertar" value="${d || '07:30'}"><button id="bDesp" role="switch" aria-checked="${!!d}" aria-label="Despertarme con luz"></button></div>` : '');
   } else h = hacerGusto();
   $('panel').innerHTML = h; $('panel').querySelectorAll('.esc').forEach(x => { MIRA.observe(x); colorea(x); }); pintaOigo(); if (TAB === 'A mi gusto') armarGusto();
+}
+// Las animaciones que traen los focos por dentro (Govee). Vienen en inglés: las que conozco van en español.
+const EN_ES = { sunrise: 'Amanecer', sunset: 'Atardecer', 'sunset glow': 'Cielo de atardecer', forest: 'Bosque', aurora: 'Aurora', thunderstorm: 'Tormenta eléctrica', lightning: 'Relámpagos', 'lightning a': 'Relámpagos', storm: 'Tormenta', rain: 'Lluvia', raining: 'Lluvia', snow: 'Nieve', snowing: 'Nevando', snowflake: 'Copos de nieve', hail: 'Granizo', ocean: 'Océano', sea: 'Mar', wave: 'Olas', waves: 'Olas', lake: 'Lago', river: 'Río', waterfall: 'Cascada', beach: 'Playa', desert: 'Desierto', volcano: 'Volcán', fire: 'Fuego', flame: 'Llama', bonfire: 'Fogata', campfire: 'Fogata', fireplace: 'Chimenea', candlelight: 'Luz de vela', candle: 'Vela', moonlight: 'Luz de luna', 'starry sky': 'Cielo estrellado', stars: 'Estrellas', meteor: 'Meteoro', 'meteor shower': 'Lluvia de estrellas', galaxy: 'Galaxia', universe: 'Universo', rainbow: 'Arcoíris', spring: 'Primavera', summer: 'Verano', fall: 'Otoño', autumn: 'Otoño', winter: 'Invierno', 'cherry blossoms': 'Cerezos', 'cherry blossom festival': 'Cerezos', firefly: 'Luciérnagas', fireflies: 'Luciérnagas', romantic: 'Romántica', romance: 'Romántica', dating: 'Cita', movie: 'Película', reading: 'Leer', study: 'Estudiar', studying: 'Estudiar', work: 'Trabajar', night: 'Noche', 'night light': 'Luz de noche', sleep: 'Dormir', asleep: 'Dormir', morning: 'Mañana', afternoon: 'Tarde', party: 'Fiesta', breathe: 'Respirar', breath: 'Respirar', cheerful: 'Alegre', quiet: 'Tranquila', sweet: 'Dulce', dreamland: 'Sueño', dream: 'Sueño', warm: 'Cálida', healing: 'Relajo', profound: 'Profunda', energetic: 'Con energía', leisure: 'Descanso', meditation: 'Meditar', gobi: 'Desierto', gameplay: 'Jugar', game: 'Jugar', gradient: 'Degradado', christmas: 'Navidad', halloween: 'Halloween', cloudy: 'Nublado', sunny: 'Soleado', sky: 'Cielo', 'ghost town': 'Pueblo fantasma', neon: 'Neón', city: 'Ciudad', grassland: 'Pradera', flower: 'Flores', tide: 'Marea', siren: 'Sirena', twinkle: 'Titilar', crossing: 'Cruce', illumination: 'Iluminar' };
+const enEspanol = n => EN_ES[n.toLowerCase().trim()] || n, FUERTES = /aurora|sunset|sunrise|forest|thunder|lightn|storm|rain|snow|ocean|sea|wave|beach|fire|flame|candle|star|meteor/i;
+function hacerVivas() {
+  const l = Object.keys(Motor.nube.vivas).sort((a, b) => FUERTES.test(b) - FUERTES.test(a)); if (!l.length) return `<p class="nada">${Motor.nube.listo ? 'Govee no mostró animaciones para estos focos.' : 'Conecta tus luces y aquí aparecen las animaciones que traen tus focos.'}</p>`;
+  return `<p class="nada">Estas las mueve cada foco por dentro. Siguen andando aunque cierres la página o bloquees el celular.</p><div class="fondos vivas">${l.map(n => `<button data-viva="${esc(n)}" aria-pressed="${S.viva === n}">${esc(enEspanol(n))}</button>`).join('')}</div>`;
 }
 let EST = guardado('estudio', ['media', 'azul']);
 function estudiar() { guardar('estudio', EST); prender('est_' + EST.join('_')); }
@@ -237,6 +246,7 @@ $('panel').addEventListener('click', e => {
   const c = e.target.closest('.esc'), p = e.target.closest('#pulso button');
   if (c) { if (c.dataset.k.startsWith('mia:')) return usar(MIAS[+c.dataset.k.slice(4)]); return prender(c.dataset.k); }
   if (p) { S.pulso = +p.dataset.v; Motor.pulso(S.pulso); return pintaTab(); }
+  const vv = e.target.closest('[data-viva]'); if (vv) return Motor.nube.animar(vv.dataset.viva);
   const v = e.target.closest('.vermas'), s = e.target.closest('#estudio [data-e] button');
   if (v) { const g = v.dataset.g, y = scrollY; ABRE[g] = (ABRE[g] || (familia(g).nuevas.length ? 0 : 8)) + 16; pintaTab(); scrollTo(0, y); return; }
   if (s) { EST[s.parentNode.dataset.e === 'luz' ? 0 : 1] = s.dataset.v; s.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === s)); return estudiar(); }
@@ -258,6 +268,7 @@ function buscaEscena(txt) {
   for (const [k, w] of Object.entries(D.palabras)) {
     const n = plano(D.efectos[k][0]).split(/[^a-z0-9]+/).map(raiz), l = w.split(' ').map(raiz), d = plano(D.efectos[k][3]).split(/[^a-z0-9]+/).map(raiz);
     let pts = ps.reduce((t, p, i) => t + (n.includes(p) ? 5 : l.includes(p) ? 4 - Math.min(2, l.indexOf(p) * .15) : d.includes(p) ? 1 : 0) * (1 - i * .04), 0) + Math.random() * .01;
+    if (Motor.nube && D.efectos[k][5]) continue;
     if (D.coleccion['Música'].includes(k) && !/dj|music|cancion|escuch/.test(plano(txt))) pts -= 1.2;      // el micrófono solo si va en serio
     if (n.length === ps.length && ps.every(p => n.includes(p))) pts += 2;      // pidió justo esa
     if (pts > mejor[0] && pts >= 1.5) mejor = [pts, k];
@@ -314,13 +325,14 @@ function onEstado(n) {
   if (Date.now() - tocado < 1500) { n.brillo = S.brillo; n.velocidad = S.velocidad; }
   const antes = onEstado.k, antesNom = onEstado.nom; if (n.focos && Date.now() - tFocos < 2500) n = { ...n, focos: S.focos }; S = { ...S, ...n }; onEstado.k = S.actual;
   if (n.nombre && !NOMBRE_YO && guardado('nombre', null) === null) { NOMBRE_YO = n.nombre; guardar('nombre', NOMBRE_YO); pintaHora(); }
-  const e = S.actual && D.efectos[S.actual], nom = !e ? 'Todo apagado' : S.actual === 'mi_efecto' ? (INV ? INV.nombre : 'Tu escena') : S.actual === 'pintar' ? 'Tus colores' : e[0].split(' · ')[0];
+  const e = S.actual && D.efectos[S.actual], nom = !e ? (S.viva ? enEspanol(S.viva) : 'Todo apagado') : S.actual === 'mi_efecto' ? (INV ? INV.nombre : 'Tu escena') : S.actual === 'pintar' ? 'Tus colores' : e[0].split(' · ')[0];
   if (S.actual && S.actual !== 'pintar' && S.actual !== 'mi_efecto') { ULTIMA = S.actual; guardar('ultima', ULTIMA); }
   $('ahora').textContent = nom; onEstado.nom = nom;
-  $('sub').textContent = S.temp > 0 ? `Se apaga en ${Math.ceil(S.temp / 60)} min` : S.auto ? `Cambia sola cada ${S.auto.cada} min` : !e ? 'Toca una escena para partir' : S.actual === 'cielo' ? nombreCielo() : S.actual === 'mi_efecto' ? 'Creada por ti' : e[3].split(/[.;]/)[0];
+  $('sub').textContent = S.temp > 0 ? `Se apaga en ${Math.ceil(S.temp / 60)} min` : S.auto ? `Cambia sola cada ${S.auto.cada} min` : !e ? (S.viva ? 'Se mueve sola' : 'Toca una escena para partir') : S.actual === 'cielo' ? nombreCielo() : S.actual === 'mi_efecto' ? 'Creada por ti' : e[3].split(/[.;]/)[0];
   if (antes !== S.actual || antesNom !== nom) { document.querySelectorAll('#panel .esc').forEach(x => { const k = x.dataset.k, si = k.startsWith('mia:') ? S.actual === 'mi_efecto' && INV && (MIAS[+k.slice(4)] || {}).nombre === INV.nombre : k === S.actual; x.classList.toggle('on', si); x.setAttribute('aria-pressed', si); }); pintaHora(); Fondo.pensar(); const be = $('bEst'); if (be) be.textContent = /^est_/.test(S.actual || '') ? 'Estudiando' : 'Prender para estudiar'; }
   $('cielo').setAttribute('aria-pressed', S.actual === 'cielo');
-  $('energia').setAttribute('aria-pressed', !!S.actual); $('energia').setAttribute('aria-label', S.actual ? 'Apagar todo' : 'Prender');
+  const prendido = !!(S.actual || S.viva); document.querySelectorAll('[data-viva]').forEach(b => b.setAttribute('aria-pressed', b.dataset.viva === S.viva));
+  $('energia').setAttribute('aria-pressed', prendido); $('energia').setAttribute('aria-label', prendido ? 'Apagar todo' : 'Prender');
   const ed = e && e[2] !== 'Creado por ti' && S.actual !== 'cielo' && S.actual !== 'pintar' && e[2] !== 'Mi día', mia = S.actual === 'mi_efecto' && INV; $('fav').hidden = !ed && !mia; $('fav').setAttribute('aria-pressed', mia ? MIAS.some(x => x.nombre === INV.nombre) : FAV.includes(S.actual));
   pintaFocosOn();
   const l = +S.luz || 0; $('bLuz').setAttribute('aria-pressed', l > 0); $('bLuz').textContent = ['Más luz', 'Más luz 1', 'Más luz 2'][l];
@@ -329,7 +341,7 @@ function onEstado(n) {
 }
 function pintaBrillo() { const b = $('brillo'); if (+b.value !== S.brillo) b.value = S.brillo; b.style.setProperty('--p', S.brillo + '%'); $('vb').textContent = S.brillo + ' %'; }
 $('brillo').oninput = () => { tocado = Date.now(); S.brillo = +$('brillo').value; pintaBrillo(); Motor.ajustar('brillo', S.brillo); };
-$('energia').onclick = () => S.actual ? apagar() : prender(D.efectos[ULTIMA] ? ULTIMA : 'cielo');
+$('energia').onclick = () => S.actual || S.viva ? apagar() : prender(D.efectos[ULTIMA] ? ULTIMA : 'cielo');
 // ======================= Qué focos se prenden: vale para cualquier luz, hasta que lo cambies =======================
 const MAPA = [2, 3, 1, 4, 0, 5], ZONAS = { 'Los seis': [0, 1, 2, 3, 4, 5], Fondo: [2, 3], 'Al medio': [1, 4], Puerta: [0, 5], Izquierda: [0, 1, 2], Derecha: [3, 4, 5] };
 const focosOn = () => S.focos || '1111111', deZona = z => [0, 1, 2, 3, 4, 5].map(i => +ZONAS[z].includes(i)).join('');
