@@ -1,6 +1,6 @@
 "use strict";
 // Dormitorio: la página.  Cómo se manejan las luces lo sabe motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION = '36';
+const VERSION = '38';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -265,6 +265,12 @@ function buscaEscena(txt) {
   return mejor[1];
 }
 function pedir(txt) {
+  const zp = plano(txt), zm = /\b(solo|solamente|nomas)\b/.test(zp) && zp.match(/\b(fondo|medio|centro|puerta|izquierda|derecha|tele)\b/), zt = /\btod[oa]s l[oa]s (focos|luces|ampolletas)\b/.test(zp);
+  if (zm || zt) {                          // "bosque solo al fondo", "todos los focos"
+    const z = zm && zm[1]; ponFocos(zt ? '1111111' : z === 'tele' ? '0000001' : deZona(z === 'medio' || z === 'centro' ? 'Al medio' : z[0].toUpperCase() + z.slice(1)) + '0');
+    txt = zp.replace(/\b(solo|solamente|nomas|fondo|medio|centro|puerta|izquierda|derecha|tele|tod[oa]s|focos?|luz|luces|ampolletas?|prende|prender|deja|pon|en|el|la|las|los|al|a|de|del|lado|y|con)\b/g, ' ').trim();
+    if (!txt) { $('respuesta').textContent = zt ? 'Listo: todos los focos.' : `Listo: solo ${z === 'izquierda' || z === 'derecha' ? 'a la ' + z : z === 'puerta' || z === 'tele' ? 'la ' + z : 'el ' + z}.`; return S.actual || prender('est_poca_blanco'); }
+  }
   if (/estudi|tarea|concentr/.test(plano(txt))) { const t = plano(txt), c = ['azul', 'verde', 'violeta', 'ambar', 'rosado', 'blanco'].find(x => t.includes(x)) || (/morad/.test(t) ? 'violeta' : EST[1]); EST = [/poca|baja|suave|tenue|poquita/.test(t) ? 'poca' : /harta|alta|fuerte|mucha|full/.test(t) ? 'harta' : 'media', c]; estudiar(); $('respuesta').textContent = 'Listo: ' + D.efectos['est_' + EST.join('_')][3].toLowerCase() + '.'; return TAB === 'Mi día' && pintaTab(); }
   const t = plano(txt).trim(), dice = x => { $('respuesta').textContent = x; }, dos = (t.match(/\b(\d{1,3})\s*(%|por ?ciento)/) || [])[1]; if (!t) return;
   const brillo = v => { S.brillo = Math.max(3, Math.min(100, v)); tocado = Date.now(); pintaBrillo(); Motor.ajustar('brillo', S.brillo); dice(`Listo. La intensidad quedó en ${S.brillo} %.`); };
@@ -306,7 +312,7 @@ setInterval(cuadro, 120);
 function onEstado(n) {
   if (!D) return;
   if (Date.now() - tocado < 1500) { n.brillo = S.brillo; n.velocidad = S.velocidad; }
-  const antes = onEstado.k, antesNom = onEstado.nom; S = { ...S, ...n }; onEstado.k = S.actual;
+  const antes = onEstado.k, antesNom = onEstado.nom; if (n.focos && Date.now() - tFocos < 2500) n = { ...n, focos: S.focos }; S = { ...S, ...n }; onEstado.k = S.actual;
   if (n.nombre && !NOMBRE_YO && guardado('nombre', null) === null) { NOMBRE_YO = n.nombre; guardar('nombre', NOMBRE_YO); pintaHora(); }
   const e = S.actual && D.efectos[S.actual], nom = !e ? 'Todo apagado' : S.actual === 'mi_efecto' ? (INV ? INV.nombre : 'Tu escena') : S.actual === 'pintar' ? 'Tus colores' : e[0].split(' · ')[0];
   if (S.actual && S.actual !== 'pintar' && S.actual !== 'mi_efecto') { ULTIMA = S.actual; guardar('ultima', ULTIMA); }
@@ -316,6 +322,7 @@ function onEstado(n) {
   $('cielo').setAttribute('aria-pressed', S.actual === 'cielo');
   $('energia').setAttribute('aria-pressed', !!S.actual); $('energia').setAttribute('aria-label', S.actual ? 'Apagar todo' : 'Prender');
   const ed = e && e[2] !== 'Creado por ti' && S.actual !== 'cielo' && S.actual !== 'pintar' && e[2] !== 'Mi día', mia = S.actual === 'mi_efecto' && INV; $('fav').hidden = !ed && !mia; $('fav').setAttribute('aria-pressed', mia ? MIAS.some(x => x.nombre === INV.nombre) : FAV.includes(S.actual));
+  pintaFocosOn();
   const l = +S.luz || 0; $('bLuz').setAttribute('aria-pressed', l > 0); $('bLuz').textContent = ['Más luz', 'Más luz 1', 'Más luz 2'][l];
   if (antes !== S.actual && TAB === 'Música' && $('pulso') && n.pulso) $('pulso').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === S.pulso)); pintaOigo();
   pintaBrillo(); if (HOJA === 'ajustes' && Date.now() - tocado > 1500 && antes !== S.actual) hojaAjustes();
@@ -323,6 +330,29 @@ function onEstado(n) {
 function pintaBrillo() { const b = $('brillo'); if (+b.value !== S.brillo) b.value = S.brillo; b.style.setProperty('--p', S.brillo + '%'); $('vb').textContent = S.brillo + ' %'; }
 $('brillo').oninput = () => { tocado = Date.now(); S.brillo = +$('brillo').value; pintaBrillo(); Motor.ajustar('brillo', S.brillo); };
 $('energia').onclick = () => S.actual ? apagar() : prender(D.efectos[ULTIMA] ? ULTIMA : 'cielo');
+// ======================= Qué focos se prenden: vale para cualquier luz, hasta que lo cambies =======================
+const MAPA = [2, 3, 1, 4, 0, 5], ZONAS = { 'Los seis': [0, 1, 2, 3, 4, 5], Fondo: [2, 3], 'Al medio': [1, 4], Puerta: [0, 5], Izquierda: [0, 1, 2], Derecha: [3, 4, 5] };
+const focosOn = () => S.focos || '1111111', deZona = z => [0, 1, 2, 3, 4, 5].map(i => +ZONAS[z].includes(i)).join('');
+function ponFocos(x) { if (!x.includes('1')) return; S.focos = x; tFocos = Date.now(); Motor.focos(x); pintaFocosOn(); }
+let tFocos = 0;
+function pintaFocosOn() {
+  const x = focosOn(), n = [...x.slice(0, 6)].filter(v => v === '1').length;
+  $('mini').querySelectorAll('i').forEach((e, j) => e.classList.toggle('on', x[MAPA[j]] === '1')); $('cuantos').textContent = n === 6 ? 'Focos' : n === 1 ? '1 foco' : n ? n + ' focos' : 'Tele'; $('bFocos').classList.toggle('on', n < 6);
+  if (HOJA !== 'focos') return;
+  document.querySelectorAll('#hCuerpo .plano button').forEach(b => b.setAttribute('aria-pressed', x[+b.dataset.o] === '1'));
+  document.querySelectorAll('#hCuerpo [data-z]').forEach(b => b.setAttribute('aria-pressed', deZona(b.dataset.z) === x.slice(0, 6))); $('fTele').setAttribute('aria-checked', x[6] === '1');
+}
+$('bFocos').onclick = () => {
+  abrir('focos', 'Qué focos prender', `<p>Toca un foco para prenderlo o apagarlo. Sirve con cualquier luz que pongas.</p><div class="plano"><span>Fondo</span>${MAPA.map(i => `<button data-o="${i}" aria-label="${LUGARES[i]}"><i></i></button>`).join('')}<span>Puerta</span></div>
+    <div class="fondos zonas">${Object.keys(ZONAS).map(z => `<button data-z="${z}">${z}</button>`).join('')}</div><div class="fila alarma"><b>Luz de la tele</b><button id="fTele" role="switch" aria-label="Luz de la tele"></button></div><p class="nada" id="fDice" role="status"></p>`);
+  $('hCuerpo').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return; const x = [...focosOn()]; let y;
+    if (b.dataset.o) { x[b.dataset.o] = x[b.dataset.o] === '1' ? '0' : '1'; y = x.join(''); } else if (b.dataset.z) y = deZona(b.dataset.z) + (b.dataset.z === 'Los seis' ? 1 : 0); else if (b.id === 'fTele') { x[6] = x[6] === '1' ? '0' : '1'; y = x.join(''); } else return;
+    $('fDice').textContent = y.includes('1') ? '' : 'Deja al menos uno. Para apagar todo, usa el botón de apagar.'; ponFocos(y);
+  };
+  const pinta = () => { if (HOJA !== 'focos') return; const v = Motor.vivo(); document.querySelectorAll('#hCuerpo .plano button').forEach(b => { const i = +b.dataset.o, c = v && [0, 1, 2].map(j => v[i * 3 + j]), m = c && Math.max(...c); b.style.setProperty('--l', focosOn()[i] !== '1' ? '#2b3237' : m > 8 ? `rgb(${c.map(q => Math.round(255 * Math.pow(q / 255, .55)))})` : '#ffe2bd'); }); setTimeout(pinta, 120); };
+  pintaFocosOn(); pinta();
+};
 $('bLuz').onclick = () => { S.luz = ((+S.luz || 0) + 1) % 3; Motor.luz(S.luz); onEstado({}); };
 $('fav').onclick = () => { const k = S.actual; if (k === 'mi_efecto') { const g = INV; MIAS = MIAS.some(x => x.nombre === g.nombre) ? MIAS.filter(x => x.nombre !== g.nombre) : [g, ...MIAS].slice(0, 60); guardar('inventos', MIAS); onEstado({}); return pintaTab(); } FAV = FAV.includes(k) ? FAV.filter(x => x !== k) : [k, ...FAV]; guardar('fav', FAV); onEstado({}); pintaTab(); };
 
@@ -343,6 +373,7 @@ function hojaAjustes() {
     `<h3>Cambiar de escena sola</h3>${seg('auto', S.auto ? S.auto.cada : 0, [[0, 'No'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [30, '30 min']])}` +
     `<h3>Que me salude por mi nombre</h3><div class="campo"><input id="yo" type="text" maxlength="20" autocomplete="off" aria-label="Tu nombre" value="${esc(NOMBRE_YO)}"></div><h3>Voz en los saludos</h3>${seg('voz', guardado('voz', true) ? 1 : 0, [[1, 'Con voz'], [0, 'Solo en pantalla']])}` +
     `<h3>Fondo de la pantalla</h3><div class="fondos">${[['', 'Sigue a la luz'], ...Object.entries(TOMAS).map(([k, v]) => [k, v[0]])].map(([k, t]) => `<button data-f="${k}" aria-pressed="${k === Fondo.elegido}">${t}</button>`).join('')}</div>` +
+    (Motor.celular ? `<h3>Usarlas desde el iPhone</h3><p>El Mac suelta las luces y el iPhone se puede conectar. Si prendes una aquí, vuelven al Mac.</p>${seg('cel', S.celular ? 1 : 0, [[1, 'Soltar las luces']])}` : '') +
     (Motor.oreja ? `<h3>Micrófono para la música</h3>${seg('mic', S.oreja, [['mac', 'Mac'], ['iphone', 'iPhone']])}` : ''));
   $('yo').oninput = () => { NOMBRE_YO = $('yo').value.trim(); guardar('nombre', NOMBRE_YO); pintaHora(); };
   $('hCuerpo').onclick = ev => {
@@ -350,7 +381,7 @@ function hojaAjustes() {
     else {
       const d = b.parentElement.dataset.d, v = b.dataset.v;
       if (d === 'vel') { tocado = Date.now(); if (v === '0') { S.quieto = true; Motor.quieto(true); } else { if (S.quieto) Motor.quieto(false); S.quieto = false; S.velocidad = +v; Motor.ajustar('velocidad', +v); } }
-      else if (d === 'luz') { S.luz = +v; Motor.luz(+v); } else if (d === 'temp') { S.temp = +v * 60; Motor.temporizador(+v); } else if (d === 'voz') { guardar('voz', v === '1'); if (v === '1') hablar(saludar()); } else if (d === 'mic') { S.oreja = v; Motor.oreja(v); }
+      else if (d === 'luz') { S.luz = +v; Motor.luz(+v); } else if (d === 'temp') { S.temp = +v * 60; Motor.temporizador(+v); } else if (d === 'voz') { guardar('voz', v === '1'); if (v === '1') hablar(saludar()); } else if (d === 'cel') Motor.celular(); else if (d === 'mic') { S.oreja = v; Motor.oreja(v); }
       else if (d === 'auto') { S.auto = +v ? { tipo: 'nueva', cada: +v } : null; Motor.aleatorio(+v ? 'nueva' : null, +v); }
     }
     const y = $('hCuerpo').scrollTop; b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); $('hCuerpo').scrollTop = y;
@@ -373,7 +404,7 @@ function hacerGusto() {
 }
 function verGusto() {
   if (!$('rueda')) return; const s = G.sel, j = s < 0 ? 0 : s;
-  document.querySelectorAll('.plano button').forEach(b => { const i = +b.dataset.n; b.style.setProperty('--l', G.f[i] < .04 ? '#2b3237' : enPantalla(G.c[i], G.f[i])); b.setAttribute('aria-pressed', s < 0 || s === i); });
+  document.querySelectorAll('.plano button').forEach(b => { const i = +b.dataset.n; b.style.setProperty('--l', G.f[i] < .04 || focosOn()[i] !== '1' ? '#2b3237' : enPantalla(G.c[i], G.f[i])); b.setAttribute('aria-pressed', s < 0 || s === i); });
   $('gTodas').setAttribute('aria-pressed', s < 0); $('gF').value = Math.round(G.f[j] * 100); $('gF').style.setProperty('--p', G.f[j] * 100 + '%');
   const [r, g, b] = deHex(G.c[j]).map(v => v / 255), M = Math.max(r, g, b), d = M - Math.min(r, g, b), h = !d ? 0 : (M === r ? (g - b) / d + 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4) % 6 / 6, a = h * 2 * Math.PI, q = (M ? d / M : 0) * 44, p = $('rueda').firstElementChild;
   p.style.left = 50 + q * Math.sin(a) + '%'; p.style.top = 50 - q * Math.cos(a) + '%'; p.style.background = '#' + G.c[j]; $('rueda').setAttribute('aria-valuenow', Math.round(h * 360));
@@ -384,7 +415,7 @@ function mandaGusto() {
   if (!G.mov) { PINT = cols; S.actual = 'pintar'; return Motor.pintar(cols); }
   clearTimeout(tGusto); tGusto = setTimeout(() => usar({ nombre: G.nombre || 'A mi gusto', cols: [...new Set(G.c.filter((h, i) => G.f[i] > .04))].map(h => aFoco(h, 1)), mov: G.mov }), 180);
 }
-function ponGusto(k, v) { if (G.sel < 0) G[k] = G[k].map(() => v); else G[k][G.sel] = v; if (k === 'c') { const i = G.sel; if (i < 0) G.f = G.f.map(x => x < .04 ? 1 : x); else if (G.f[i] < .04) G.f[i] = 1; } mandaGusto(); }
+function ponGusto(k, v) { if (G.sel >= 0 && focosOn()[G.sel] !== '1') { const x = [...focosOn()]; x[G.sel] = '1'; ponFocos(x.join('')); } if (G.sel < 0) G[k] = G[k].map(() => v); else G[k][G.sel] = v; if (k === 'c') { const i = G.sel; if (i < 0) G.f = G.f.map(x => x < .04 ? 1 : x); else if (G.f[i] < .04) G.f[i] = 1; } mandaGusto(); }
 function armarGusto() {
   const R = $('rueda'), toma = e => { const b = R.getBoundingClientRect(), x = e.clientX - b.left - b.width / 2, y = e.clientY - b.top - b.height / 2, s = Math.min(1, Math.hypot(x, y) / (b.width * .44)); ponGusto('c', aHex(tono((Math.atan2(x, -y) / 2 / Math.PI + 1) % 1, s < .12 ? 0 : s, 1))); };
   R.onpointerdown = e => { e.preventDefault(); R.setPointerCapture(e.pointerId); R.onpointermove = toma; toma(e); }; R.onpointerup = R.onpointercancel = () => { R.onpointermove = null; };

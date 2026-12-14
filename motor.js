@@ -18,66 +18,72 @@ const paqueteBrillo = n => paquete([0x33, 0x04, n]);
 const paquetesTele = (r, g, b) => [paquete([0x33, 0x05, 0x02, r, g, b]), paquete([0x33, 0x05, 0x0D, r, g, b]),
   paquete([0x33, 0x05, 0x15, 0x01, r, g, b, 0, 0, 0, 0, 0, 0xFF, 0x7F])];
 
-// las luces se conectan DE A UNA (si se conectan varias a la vez el Bluetooth se enreda)
-let colaConexion = Promise.resolve();
+// ----- Conexión -----
+// Las luces se conectan de a una (varias a la vez enredan el Bluetooth). Un solo encargado decide a cuál le toca:
+// primero los focos, al final la tele, y la que falla espera su turno sin frenar a las demás.
 const conTiempo = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('no responde')), ms))]);
-const nombreLuz = i => i === 6 ? 'Tele' : 'Luz ' + (i + 1);
-
+const dormir = ms => new Promise(r => setTimeout(r, ms)), nombreLuz = i => i === 6 ? 'Tele' : 'Luz ' + (i + 1);
+const CUADRO = 100, LATIDO = 700;         // cada cuánto van los colores, y cada cuánto va el "sigo aquí"
+let CERRANDO = false, trabajando = false;
 class Luz {
-  constructor(i) { this.i = i; this.dev = null; this.ch = null; this.ultimo = null; this.ocupada = false; this.tActivo = 0; this.ajena = false; this.tAjena = 0; this.gracia = 0; this.tEnvio = 0; this.espera = 2000; }
+  constructor(i) { this.i = i; this.dev = null; this.ch = null; this.ultimo = null; this.ocupada = false; this.tActivo = 0; this.tInicio = 0; this.ajena = false; this.tAjena = 0; this.gracia = 0; this.tEnvio = 0; this.fallas = 0; this.turno = 0; this.malos = 0; this.ronda = 0; }
   get ok() { return !!this.ch }
-  async conectar(dev) {
+  conocer(dev) {
     if (this.dev !== dev) {
-      this.dev = dev;
-      dev.addEventListener('gattserverdisconnected', () => { if (this.dev === dev) this.perdida(); });
+      this.dev = dev; dev.addEventListener('gattserverdisconnected', () => { if (this.dev === dev && this.ch) this.perdida(); });
+      const ids = guardado('luces_ids', {}); if (dev.id) { ids[dev.id] = this.i; guardar('luces_ids', ids); }
     }
-    await this.reconectar();
+    this.fallas = 0; this.turno = 0; pintaFocos(); conectarPendientes();
   }
-  perdida() {
-    this.ch = null; this.ocupada = false; pintaFocos();
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.reconectar(), this.espera);
-    this.espera = Math.min(15000, this.espera * 1.5);
+  perdida() {                              // se cortó: vuelve a la fila, cada vez un poco más espaciado
+    this.ch = null; this.ocupada = false; this.malos = 0; this.ronda++;
+    this.turno = performance.now() + Math.min(12000, 400 * 2 ** this.fallas++); pintaFocos(); conectarPendientes();
   }
-  reconectar() {
-    if (!this.dev || this.ch || this.enCola) return colaConexion;
-    this.enCola = true;
-    colaConexion = colaConexion.then(async () => {
-      try {
-        const srv = await conTiempo(this.dev.gatt.connect(), 15000);
-        const s = await conTiempo(srv.getPrimaryService(SERVICIO), 8000);
-        this.ch = await conTiempo(s.getCharacteristic(CARACT), 8000);
-        this.ultimo = null; this.nivel = 0; this.espera = 2000;
-        try {                                  // por aquí la ampolleta contesta si está prendida o apagada
-          const a = await conTiempo(s.getCharacteristic(AVISOS), 4000);
-          if (this.oye !== a) { this.oye = a; a.addEventListener('characteristicvaluechanged', ev => this.aviso(ev.target.value)); }
-          await conTiempo(a.startNotifications(), 4000);
-        } catch (e) { }
-        if (ACT && !this.ajena) await this.prender();     // conectarse no prende nada, solo un efecto
-      } catch (e) {
-        this.ch = null;
-        mostrarError(`${nombreLuz(this.i)}: no conecta (${e.message}), reintento solo`);
-        try { this.dev.gatt.disconnect(); } catch (x) { }
-        this.enCola = false; this.perdida(); pintaFocos(); return;
-      }
-      this.enCola = false; pintaFocos();
-    });
-    return colaConexion;
+  soltar() { try { this.dev.gatt.disconnect(); } catch (e) { } }
+  async conectar() {
+    const ronda = ++this.ronda;
+    try {
+      const srv = await conTiempo(this.dev.gatt.connect(), 9000), s = await conTiempo(srv.getPrimaryService(SERVICIO), 7000), ch = await conTiempo(s.getCharacteristic(CARACT), 7000);
+      if (ronda !== this.ronda) return;
+      this.ch = ch; this.ultimo = null; this.nivel = 0; this.ocupada = false; this.malos = 0; this.tConecto = performance.now(); pintaFocos();
+      await this.mandar([VIVO]);             // de inmediato: si el foco no oye nada, corta
+      this.escuchar(s, ronda);
+      if (ACT && !this.ajena) await this.prender();     // conectarse no prende nada, solo un efecto
+    } catch (e) { this.soltar(); this.perdida(); if (this.fallas === 4) mostrarError(`${nombreLuz(this.i)} no contesta. Sigo intentando. Revisa que esté con corriente y que el Mac no la esté usando.`); }
+  }
+  async escuchar(s, ronda) {               // por aquí el foco contesta si está prendido o apagado
+    try {
+      const a = await conTiempo(s.getCharacteristic(AVISOS), 5000); if (ronda !== this.ronda) return;
+      if (this.oye !== a) { this.oye = a; a.addEventListener('characteristicvaluechanged', ev => this.aviso(ev.target.value)); }
+      await conTiempo(a.startNotifications(), 5000);
+    } catch (e) { }
   }
   escribir(p) { return this.ch.writeValueWithoutResponse ? this.ch.writeValueWithoutResponse(p) : this.ch.writeValue(p); }
-  async mandar(lista) {  // manda paquetes sin pisarse; si la luz no contesta, la reconecta
+  async mandar(lista) {                    // nunca dos envíos a la vez al mismo foco
     if (!this.ch || this.ocupada) return false;
-    this.ocupada = true;
+    const ronda = this.ronda; this.ocupada = true; this.tInicio = performance.now();
     try {
-      for (const p of lista) await conTiempo(this.escribir(p), 2500);
-      this.tActivo = performance.now(); this.ocupada = false; return true;
-    } catch (e) {
+      for (const p of lista) { await this.escribir(p); if (ronda !== this.ronda) return false; }
+      this.tActivo = performance.now(); this.malos = 0; this.ocupada = false;
+      if (this.fallas && this.tActivo - this.tConecto > 20000) this.fallas = 0;
+      return true;
+    } catch (e) {                          // un tropiezo no es motivo para cortar: solo si falla varias veces seguidas
+      if (ronda !== this.ronda) return false;
       this.ocupada = false;
-      try { this.dev.gatt.disconnect(); } catch (x) { }
-      this.perdida(); return false;
+      if (++this.malos >= 5 || this.dev.gatt.connected === false) { this.soltar(); if (this.ch) this.perdida(); }
+      return false;
     }
   }
-  async prender() { this.ajena = false; this.ultimo = null; this.gracia = performance.now() + 1500; this.nivel = 0; await this.mandar([ENCENDER, BRILLO_MAX]); }
+  async latir(ahora) {                     // "sigo aquí", con o sin efecto. Y si quedó pegada de verdad, la reconecta
+    if (!this.ch) return;
+    if (this.ocupada) { if (ahora - this.tInicio > 8000) { this.soltar(); if (this.ch) this.perdida(); } return; }
+    if (ahora - (this.tLatido || 0) < LATIDO) return;
+    this.tLatido = ahora; await this.mandar([VIVO]);
+  }
+  async prender() {
+    this.ajena = false; this.ultimo = null; this.gracia = performance.now() + 2500; this.nivel = 0;
+    for (let n = 0; n < 12 && this.ch; n++) { if (await this.mandar([ENCENDER, BRILLO_MAX])) return; await dormir(60); }      // si estaba ocupada, insiste
+  }
   aviso(v) {
     if (v.byteLength < 3 || v.getUint8(0) !== 0xAA || v.getUint8(1) !== 1) return;
     const prendida = v.getUint8(2) === 1, ahora = performance.now();
@@ -89,53 +95,56 @@ class Luz {
     } else if (prendida && this.ajena && ahora - this.tAjena > 3000) { this.ajena = false; this.ultimo = null; }
   }
   async poner(r, g, b, grados = 0, nivel = 100) {
-    const ahora = performance.now(), clave = [r, g, b, grados].join(), lista = [], otro = this.i < 6 && nivel !== this.nivel;
-    if (this.ajena) { if (ahora - this.tActivo > 1000) await this.mandar([VIVO]); return; }
-    if (clave !== this.ultimo || otro) lista.push(VIVO, ...(otro ? [paqueteBrillo(nivel)] : []), ...(this.i === 6 ? paquetesTele(r, g, b) : [grados ? paqueteBlanco(grados) : paqueteColor(r, g, b)]));   // pregunta y después manda el color
-    else if (ahora - this.tActivo > 800) lista.push(VIVO);
-    if (!lista.length) return;
-    if (await this.mandar(lista) && lista.length > 1) { this.ultimo = clave; if (this.i < 6) this.nivel = nivel; }
+    const ahora = performance.now(), clave = [r, g, b, grados].join(), otro = this.i < 6 && nivel !== this.nivel;
+    if (this.ajena || (clave === this.ultimo && !otro && ahora - this.tColor < 1500)) return;       // quieta: igual repasa el color cada tanto, por si uno se perdió
+    if (await this.mandar([...(otro ? [paqueteBrillo(nivel)] : []), ...(this.i === 6 ? paquetesTele(r, g, b) : [grados ? paqueteBlanco(grados) : paqueteColor(r, g, b)])])) { this.ultimo = clave; this.tColor = ahora; if (this.i < 6) this.nivel = nivel; }
   }
 }
 const LUCES = [0, 1, 2, 3, 4, 5, 6].map(i => new Luz(i));
-
+async function conectarPendientes() {
+  if (trabajando) return; trabajando = true;
+  while (!CERRANDO) {
+    const faltan = LUCES.filter(l => l.dev && !l.ch); if (!faltan.length) break;
+    const ahora = performance.now(), l = faltan.filter(x => x.turno <= ahora).sort((a, b) => (a.i === 6) - (b.i === 6) || a.fallas - b.fallas)[0];
+    if (l) { l.probando = true; pintaFocos(); await l.conectar(); l.probando = false; pintaFocos(); } else await dormir(200);
+  }
+  trabajando = false;
+}
+setInterval(() => { const ahora = performance.now(); for (const l of LUCES) l.latir(ahora); }, 200);
 function lugarDe(dev) {
   const n = (dev.name || '').toUpperCase();
   for (const [fin, i] of Object.entries(NOMBRES)) if (n.endsWith(fin)) return i;
-  return -1;
+  const i = guardado('luces_ids', {})[dev.id]; return i === undefined ? -1 : i;
 }
 async function conectarLuces() {
   if (!navigator.bluetooth) { avisoSinBluetooth(); return; }
-  // pide las que faltan, una por una (el navegador muestra una lista para elegir)
-  for (let vuelta = 0; vuelta < 7; vuelta++) {
-    const faltan = LUCES.filter(l => !l.ok).map(l => NOMBRE_COMPLETO[l.i]);
-    if (!faltan.length) break;
+  $('aviso').hidden = true; $('aviso').dataset.log = '';
+  if (!LUCES.some(l => l.dev)) await recordadas();
+  for (const l of LUCES) if (l.dev && !l.ch) { l.turno = 0; }
+  conectarPendientes();
+  for (let v = 0; v < 8; v++) {            // muestra solo las que falta elegir; mientras eliges la siguiente, la anterior se va conectando
+    const faltan = LUCES.filter(l => !l.dev).map(l => NOMBRE_COMPLETO[l.i]); if (!faltan.length) break;
     let dev;
-    try {
-      dev = await navigator.bluetooth.requestDevice({
-        filters: faltan.map(n => ({ name: n })).concat([{ namePrefix: 'GVH600D' }, { namePrefix: 'Govee_H605A' }]),
-        optionalServices: [SERVICIO]
-      });
-    } catch (e) {  // la persona cerró la lista (o el navegador no encontró nada)
-      if (e.name !== 'NotFoundError' || !/cancel/i.test(e.message)) mostrarError('Buscar: ' + e.name + ' — ' + e.message);
-      break;
-    }
-    const i = lugarDe(dev);
-    mostrarError(`Elegiste "${dev.name}" → ${i < 0 ? 'no la reconozco' : (i === 6 ? 'Tele' : 'Luz ' + (i + 1))}. Conectando…`);
-    if (i >= 0) await LUCES[i].conectar(dev);
+    try { dev = await navigator.bluetooth.requestDevice({ filters: faltan.map(n => ({ namePrefix: n })), optionalServices: [SERVICIO] }); }
+    catch (e) { if (e.name === 'SecurityError') mostrarError('Toca Conectar otra vez para elegir la siguiente.'); else if (e.name !== 'NotFoundError') mostrarError('No pude buscar las luces: ' + e.message); break; }
+    const i = lugarDe(dev); if (i >= 0) LUCES[i].conocer(dev); else mostrarError(`«${dev.name || 'Sin nombre'}» no es una de tus luces.`);
   }
+}
+async function recordadas() {              // las que ya elegiste otra vez se conectan solas, si la app las recuerda
+  try { for (const d of await navigator.bluetooth.getDevices()) { const i = lugarDe(d); if (i >= 0 && !LUCES[i].dev) LUCES[i].conocer(d); } } catch (e) { }
+  return LUCES.some(l => l.dev);
 }
 async function reconectarRecordadas() {
   if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return;
-  try {
-    const devs = await navigator.bluetooth.getDevices();
-    for (const d of devs) { const i = lugarDe(d); if (i >= 0) await LUCES[i].conectar(d); }
-  } catch (e) { }
+  for (const ms of [0, 1500, 4000]) { await dormir(ms); if (await recordadas()) return; }
 }
+function volver() { if (document.hidden) return; CERRANDO = false; for (const l of LUCES) { l.turno = 0; if (l.ch && l.dev.gatt.connected === false) l.perdida(); } despierto(); conectarPendientes(); }
+document.addEventListener('visibilitychange', volver); addEventListener('pageshow', volver);
+addEventListener('pagehide', () => { CERRANDO = true; for (const l of LUCES) if (l.ch) { l.soltar(); l.ch = null; l.ronda++; } });      // al salir las suelta bien, para que la próxima vez conecten altiro
 function pintaFocos() {
-  $('focos').innerHTML = LUCES.map(l => `<span class="foco ${l.ok ? 'ok' : ''}">${l.i === 6 ? 'TV' : l.i + 1}</span>`).join('');
-  const n = LUCES.filter(l => l.ok).length;
-  $('bConectar').textContent = n === 7 ? 'Listas' : 'Conectar';
+  $('focos').innerHTML = LUCES.map(l => `<span class="foco ${l.ok ? 'ok' : l.dev ? 'busca' : ''}">${l.i === 6 ? 'TV' : l.i + 1}</span>`).join('');
+  const sin = LUCES.filter(l => !l.dev).length, n = LUCES.filter(l => l.ok).length;
+  $('bConectar').textContent = n === 7 ? 'Listas' : !sin ? 'Conectando' : sin < 7 ? `Faltan ${sin}` : 'Conectar';
 }
 function mostrarError(t) {
   const a = $('aviso'); a.hidden = false;
@@ -188,6 +197,8 @@ def pieza(modo, t, brillo):
 def mas_luz(n):
     E.LUZ['si'] = int(n)
 
+def focos(x):
+    E.poner_focos(x)
 def pulso(n):
     E.PULSO['n'] = int(n)
 
@@ -211,8 +222,8 @@ def alimentar(a):
 def dj():
     return json.dumps(E.estado_dj())
 `);
-  for (const n of ['pulso', 'pintar', 'tocar', 'cuadro', 'pieza', 'rapidez', 'mas_luz', 'poner_mio', 'alimentar', 'dj']) py[n] = pyodide.globals.get(n);
-  PY = pyodide; py.mas_luz(LUZ); py.pulso(PULSO_M);
+  for (const n of ['focos', 'pulso', 'pintar', 'tocar', 'cuadro', 'pieza', 'rapidez', 'mas_luz', 'poner_mio', 'alimentar', 'dj']) py[n] = pyodide.globals.get(n);
+  PY = pyodide; py.mas_luz(LUZ); py.pulso(PULSO_M); py.focos(FOCOS);
   py.poner_mio(JSON.stringify(MIO.colores), MIO.mov);
   $('cargando').hidden = true;
 }
@@ -250,7 +261,7 @@ async function encenderMic() {
 }
 
 // ======================= Estado y bucle de luces =======================
-let ACT = null, AUTO = null, FIN_TEMP = 0, TEMP_SUYO = false, DJ = null, PULSO_M = +guardado('pulso', 1);
+let ACT = null, AUTO = null, FIN_TEMP = 0, TEMP_SUYO = false, DJ = null, PULSO_M = +guardado('pulso', 1), FOCOS = guardado('focos', '1111111');
 let BRILLO = guardado('brillo', 100), VEL = 100, QUIETO = guardado('quieto', false), LUZ = +guardado('luz', 0);
 let MIO = guardado('mio', { colores: [[255, 80, 150], [120, 80, 255], [255, 150, 60]], mov: 'Ola' });
 let POR = guardado('porEfecto', {});          // lo que la persona eligió para cada efecto: {clave: [vel, brillo]}
@@ -272,12 +283,13 @@ function encender(k) {
 async function apagarTodo() {
   ACT = null; AUTO = null;
   for (let n = 0; n < 4 && !ACT; n++) {          // varias veces, por si quedó un color en camino
-    for (const l of LUCES) if (l.ok) { l.ultimo = null; await l.mandar([APAGAR]); }
+    for (const l of LUCES) if (l.ok) { l.ultimo = null; for (let v = 0; v < 12 && !await l.mandar([APAGAR]) && l.ok && !ACT; v++) await dormir(60); }
     await new Promise(r => setTimeout(r, 400));
   }
 }
 let VELA = null;                          // con una luz en movimiento, el celular no se duerme: él es quien las mueve
 async function despierto() {
+  if (!navigator.wakeLock && navigator.bluetooth && navigator.bluetooth.setScreenDimEnabled) { try { navigator.bluetooth.setScreenDimEnabled(!!ACT); } catch (e) { } return; }      // así lo hace Bluefy
   try { if (ACT && !document.hidden && navigator.wakeLock) { if (!VELA || VELA.released) VELA = await navigator.wakeLock.request('screen'); } else if (VELA && !ACT) { await VELA.release(); VELA = null; } } catch (e) { }
 }
 function avisar() {
@@ -286,7 +298,7 @@ function avisar() {
   if (ACT && D.efectos[ACT][5]) mic = !audio ? 'Micrófono apagado' : audio.ctx.state !== 'running' ? 'Micrófono pausado: toca el efecto otra vez'
     : null;
   onEstado({ actual: ACT, auto: AUTO, temp: FIN_TEMP ? Math.max(1, Math.round((FIN_TEMP - Date.now()) / 1000)) : 0,
-    dj: DJ, mic, brillo: BRILLO, velocidad: VEL, quieto: QUIETO, luz: LUZ, pulso: PULSO_M, mio: MIO });
+    dj: DJ, mic, brillo: BRILLO, velocidad: VEL, quieto: QUIETO, luz: LUZ, pulso: PULSO_M, focos: FOCOS, mio: MIO });
 }
 
 // Un solo compás para todos: los colores se calculan en un mismo instante y salen juntos.
@@ -298,11 +310,11 @@ setInterval(() => {
   nCompas++;
   for (let j = 0; j < 7; j++) {
     const l = LUCES[(j + nCompas) % 7];          // parte cada vez por otra
-    if (!l.ok || l.ocupada || (l.i === 6 && ahora - l.tEnvio < 250)) continue;
+    if (!l.ok || l.ocupada || (l.i === 6 && ahora - l.tEnvio < 800)) continue;
     l.tEnvio = ahora;
     l.poner(cols[l.i * 3], cols[l.i * 3 + 1], cols[l.i * 3 + 2], cols[21 + l.i * 2], cols[22 + l.i * 2]);
   }
-}, 60);
+}, CUADRO);
 
 setInterval(() => {
   if (!D) return;
@@ -344,6 +356,7 @@ const Motor = {
     rebase(); VEL = D.efectos[ACT][7]; BRILLO = 100; guardar('brillo', 100); avisar();
   },
   quieto(si) { rebase(); QUIETO = si; tRef = performance.now(); guardar('quieto', si); avisar(); },
+  focos(x) { FOCOS = x; guardar('focos', x); if (PY) py.focos(x); avisar(); },
   pulso(n) { PULSO_M = n; guardar('pulso', n); if (PY) py.pulso(n); avisar(); },
   luz(n) { LUZ = n; guardar('luz', n); if (PY) py.mas_luz(n); avisar(); },
   aleatorio(tipo, min) { AUTO = tipo ? { tipo, cada: min, prox: 0 } : null; avisar(); },

@@ -9861,6 +9861,14 @@ def a_la_pieza(cols, modo):
     return sale
 
 
+FOCOS = {"on": "1111111"}                      # los focos que la persona quiere prendidos (6 focos y la tele), con cualquier efecto
+
+
+def poner_focos(x):
+    if re.match("[01]{7}$", x or "") and "1" in x:
+        FOCOS["on"] = x
+
+
 def colores_pieza(modo, t, brillo):
     """Los 7 colores (6 focos y la tele) calculados en el MISMO instante."""
     def crudos(fn, t, modo):
@@ -9876,6 +9884,7 @@ def colores_pieza(modo, t, brillo):
     cols = colores_receta(r, t, crudos) if r else crudos(EFECTOS[modo][5], t, modo)
     if LUZ["si"] and modo not in ("pintar", "tocar") and modo not in DURACION and not (r and (r["tipo"] == "turnos" or r.get("clave") in DURACION)):
         cols = [LUZ_CERCA[LUZ["si"]].get(i, c) for i, c in enumerate(cols)]
+    cols = [c if FOCOS["on"][i] == "1" else NEGRO for i, c in enumerate(cols)]
     return [tuple(int(max(0, min(255, round(v * brillo)))) for v in c) for c in cols]
 
 
@@ -10105,6 +10114,7 @@ def leer_ajustes():
     quieto = bool(a.get("quieto", False))
     PULSO["n"] = max(1, min(3, int(a.get("pulso", 1))))
     LUZ["si"] = max(0, min(2, int(a.get("luz", 0))))
+    poner_focos(a.get("focos", "1111111"))
     if quieto != bool(ESTADO.get("quieto")):
         ESTADO["t_base"], ESTADO["t_ref"] = tiempo_efecto(), time.time()
         ESTADO["quieto"] = quieto
@@ -10136,6 +10146,14 @@ class Luz:
 
     async def asegurar(self):
         global CANDADO_CONEXION
+        if ESTADO.get("celular"):              # las maneja el iPhone: el Mac las suelta y no las persigue
+            if self.cliente:
+                try:
+                    await asyncio.wait_for(self.cliente.disconnect(), 5)
+                except Exception:
+                    pass
+            self.cliente, self.estaba = None, False
+            return False
         if self.cliente and self.cliente.is_connected:
             return True
         if self.estaba:
@@ -10323,6 +10341,7 @@ async def vigilar_modo():
             ultimo = m                         # recién partiendo no se toca nada
         if m != ultimo:
             ultimo = m
+            ESTADO["celular"] = m == "celular"
             if m in EFECTOS:
                 ESTADO.update(modo=m, t_base=0.0, t_ref=time.time(), t_modo=time.time())
                 print(f"{EFECTOS[m][1]} {EFECTOS[m][0]}", flush=True)
