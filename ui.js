@@ -1,6 +1,6 @@
 "use strict";
 // Dormitorio: la página.  Cómo se manejan las luces lo sabe motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION = '40';
+const VERSION = '41';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -228,7 +228,12 @@ function pintaTab() {
 // Las animaciones que traen los focos por dentro (Govee). Vienen en inglés: las que conozco van en español.
 const EN_ES = { sunrise: 'Amanecer', sunset: 'Atardecer', 'sunset glow': 'Cielo de atardecer', forest: 'Bosque', aurora: 'Aurora', thunderstorm: 'Tormenta eléctrica', lightning: 'Relámpagos', 'lightning a': 'Relámpagos', storm: 'Tormenta', rain: 'Lluvia', raining: 'Lluvia', snow: 'Nieve', snowing: 'Nevando', snowflake: 'Copos de nieve', hail: 'Granizo', ocean: 'Océano', sea: 'Mar', wave: 'Olas', waves: 'Olas', lake: 'Lago', river: 'Río', waterfall: 'Cascada', beach: 'Playa', desert: 'Desierto', volcano: 'Volcán', fire: 'Fuego', flame: 'Llama', bonfire: 'Fogata', campfire: 'Fogata', fireplace: 'Chimenea', candlelight: 'Luz de vela', candle: 'Vela', moonlight: 'Luz de luna', 'starry sky': 'Cielo estrellado', stars: 'Estrellas', meteor: 'Meteoro', 'meteor shower': 'Lluvia de estrellas', galaxy: 'Galaxia', universe: 'Universo', rainbow: 'Arcoíris', spring: 'Primavera', summer: 'Verano', fall: 'Otoño', autumn: 'Otoño', winter: 'Invierno', 'cherry blossoms': 'Cerezos', 'cherry blossom festival': 'Cerezos', firefly: 'Luciérnagas', fireflies: 'Luciérnagas', romantic: 'Romántica', romance: 'Romántica', dating: 'Cita', movie: 'Película', reading: 'Leer', study: 'Estudiar', studying: 'Estudiar', work: 'Trabajar', night: 'Noche', 'night light': 'Luz de noche', sleep: 'Dormir', asleep: 'Dormir', morning: 'Mañana', afternoon: 'Tarde', party: 'Fiesta', breathe: 'Respirar', breath: 'Respirar', cheerful: 'Alegre', quiet: 'Tranquila', sweet: 'Dulce', dreamland: 'Sueño', dream: 'Sueño', warm: 'Cálida', healing: 'Relajo', profound: 'Profunda', energetic: 'Con energía', leisure: 'Descanso', meditation: 'Meditar', gobi: 'Desierto', gameplay: 'Jugar', game: 'Jugar', gradient: 'Degradado', christmas: 'Navidad', halloween: 'Halloween', cloudy: 'Nublado', sunny: 'Soleado', sky: 'Cielo', 'ghost town': 'Pueblo fantasma', neon: 'Neón', city: 'Ciudad', grassland: 'Pradera', flower: 'Flores', tide: 'Marea', siren: 'Sirena', twinkle: 'Titilar', crossing: 'Cruce', illumination: 'Iluminar' };
 const enEspanol = n => EN_ES[n.toLowerCase().trim()] || n, FUERTES = /aurora|sunset|sunrise|forest|thunder|lightn|storm|rain|snow|ocean|sea|wave|beach|fire|flame|candle|star|meteor/i;
+const ordenVivas = o => Object.keys(o).sort((a, b) => FUERTES.test(b) - FUERTES.test(a));
 function hacerVivas() {
+  const t = ordenVivas(Motor.nube.teleVivas), tele = t.length ? `<h2>La tira de la tele</h2><p class="nada">Elige una y la tira hace eso mientras los focos siguen con lo suyo.</p><div class="fondos vivas"><button data-tele="" aria-pressed="${!S.tele}">Junto con los focos</button>${t.map(n => `<button data-tele="${esc(n)}" aria-pressed="${S.tele === n}">${esc(enEspanol(n))}</button>`).join('')}</div>` : '';
+  return tele + (t.length ? '<h2>Los focos</h2>' : '') + vivasFocos();
+}
+function vivasFocos() {
   const l = Object.keys(Motor.nube.vivas).sort((a, b) => FUERTES.test(b) - FUERTES.test(a)); if (!l.length) return `<p class="nada">${Motor.nube.listo ? 'Govee no mostró animaciones para estos focos.' : 'Conecta tus luces y aquí aparecen las animaciones que traen tus focos.'}</p>`;
   return `<p class="nada">Estas las mueve cada foco por dentro. Siguen andando aunque cierres la página o bloquees el celular.</p><div class="fondos vivas">${l.map(n => `<button data-viva="${esc(n)}" aria-pressed="${S.viva === n}">${esc(enEspanol(n))}</button>`).join('')}</div>`;
 }
@@ -246,6 +251,7 @@ $('panel').addEventListener('click', e => {
   const c = e.target.closest('.esc'), p = e.target.closest('#pulso button');
   if (c) { if (c.dataset.k.startsWith('mia:')) return usar(MIAS[+c.dataset.k.slice(4)]); return prender(c.dataset.k); }
   if (p) { S.pulso = +p.dataset.v; Motor.pulso(S.pulso); return pintaTab(); }
+  const vt = e.target.closest('[data-tele]'); if (vt) return Motor.nube.animarTele(vt.dataset.tele);
   const vv = e.target.closest('[data-viva]'); if (vv) return Motor.nube.animar(vv.dataset.viva);
   const v = e.target.closest('.vermas'), s = e.target.closest('#estudio [data-e] button');
   if (v) { const g = v.dataset.g, y = scrollY; ABRE[g] = (ABRE[g] || (familia(g).nuevas.length ? 0 : 8)) + 16; pintaTab(); scrollTo(0, y); return; }
@@ -331,7 +337,7 @@ function onEstado(n) {
   $('sub').textContent = S.temp > 0 ? `Se apaga en ${Math.ceil(S.temp / 60)} min` : S.auto ? `Cambia sola cada ${S.auto.cada} min` : !e ? (S.viva ? 'Se mueve sola' : 'Toca una escena para partir') : S.actual === 'cielo' ? nombreCielo() : S.actual === 'mi_efecto' ? 'Creada por ti' : e[3].split(/[.;]/)[0];
   if (antes !== S.actual || antesNom !== nom) { document.querySelectorAll('#panel .esc').forEach(x => { const k = x.dataset.k, si = k.startsWith('mia:') ? S.actual === 'mi_efecto' && INV && (MIAS[+k.slice(4)] || {}).nombre === INV.nombre : k === S.actual; x.classList.toggle('on', si); x.setAttribute('aria-pressed', si); }); pintaHora(); Fondo.pensar(); const be = $('bEst'); if (be) be.textContent = /^est_/.test(S.actual || '') ? 'Estudiando' : 'Prender para estudiar'; }
   $('cielo').setAttribute('aria-pressed', S.actual === 'cielo');
-  const prendido = !!(S.actual || S.viva); document.querySelectorAll('[data-viva]').forEach(b => b.setAttribute('aria-pressed', b.dataset.viva === S.viva));
+  const prendido = !!(S.actual || S.viva); document.querySelectorAll('[data-viva]').forEach(b => b.setAttribute('aria-pressed', b.dataset.viva === S.viva)); document.querySelectorAll('[data-tele]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tele === (S.tele || '')));
   $('energia').setAttribute('aria-pressed', prendido); $('energia').setAttribute('aria-label', prendido ? 'Apagar todo' : 'Prender');
   const ed = e && e[2] !== 'Creado por ti' && S.actual !== 'cielo' && S.actual !== 'pintar' && e[2] !== 'Mi día', mia = S.actual === 'mi_efecto' && INV; $('fav').hidden = !ed && !mia; $('fav').setAttribute('aria-pressed', mia ? MIAS.some(x => x.nombre === INV.nombre) : FAV.includes(S.actual));
   pintaFocosOn();

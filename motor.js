@@ -298,7 +298,7 @@ function avisar() {
   let mic = null;
   if (ACT && D.efectos[ACT][5]) mic = !audio ? 'Micrófono apagado' : audio.ctx.state !== 'running' ? 'Micrófono pausado: toca el efecto otra vez'
     : null;
-  onEstado({ viva: POR_NUBE ? Nube.viva : null, actual: ACT, auto: AUTO, temp: FIN_TEMP ? Math.max(1, Math.round((FIN_TEMP - Date.now()) / 1000)) : 0,
+  onEstado({ viva: POR_NUBE ? Nube.viva : null, tele: POR_NUBE ? Nube.teleFija : '', actual: ACT, auto: AUTO, temp: FIN_TEMP ? Math.max(1, Math.round((FIN_TEMP - Date.now()) / 1000)) : 0,
     dj: DJ, mic, brillo: BRILLO, velocidad: VEL, quieto: QUIETO, luz: LUZ, pulso: PULSO_M, focos: FOCOS, mio: MIO });
 }
 
@@ -375,7 +375,7 @@ const Motor = {
 // La llave es de la persona: se guarda solo en este aparato y solo se le manda a Govee.
 const GOVEE = 'https://openapi.api.govee.com/router/api/v1/', CAP = 'devices.capabilities.';
 const Nube = {
-  llave: guardado('govee_llave', ''), focos: [], vivas: {}, viva: null, listo: false, pausa: 0, rapido: 0, brilloMandado: 0, pend: 0, dice: '',
+  llave: guardado('govee_llave', ''), focos: [], vivas: {}, viva: null, teleVivas: {}, teleFija: guardado('tele_viva', ''), listo: false, pausa: 0, rapido: 0, brilloMandado: 0, pend: 0, dice: '',
   get si() { return !!this.llave },
   async pedir(ruta, cuerpo) {
     const r = await fetch(GOVEE + ruta, { method: cuerpo ? 'POST' : 'GET', headers: { 'Govee-API-Key': this.llave, 'Content-Type': 'application/json' }, body: cuerpo && JSON.stringify({ requestId: String(Date.now()) + Math.random().toString(36).slice(2, 7), payload: cuerpo }) });
@@ -394,14 +394,14 @@ const Nube = {
       this.focos = [];
       for (const d of luces) {              // cada foco a su lugar en la pieza: por su número de serie y, si no calza, por orden
         const id = String(d.device).replace(/\W/g, '').toUpperCase(), q = Object.entries(NOMBRES).find(([f]) => id.endsWith(f) || (d.deviceName || '').toUpperCase().replace(/\W/g, '').endsWith(f));
-        const lugar = q ? q[1] : d.sku === 'H605A' ? 6 : -1, f = { sku: d.sku, id: d.device, i: lugar, nombre: d.deviceName, on: null, col: null, t: 0, ocupado: false };
+        const lugar = q ? q[1] : d.sku === 'H605A' ? 6 : -1, f = { sku: d.sku, id: d.device, caps: d.capabilities || [], i: lugar, nombre: d.deviceName, on: null, col: null, t: 0, ocupado: false };
         if (lugar < 0) resto.push(f); else if (lugar < 6) libres.splice(libres.indexOf(lugar), 1); this.focos.push(f);
       }
       for (const f of resto.sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es', { numeric: true }))) f.i = f.sku === 'H600D' && libres.length ? libres.shift() : -1;
       this.focos = this.focos.filter(f => f.i >= 0);
       const n = this.focos.filter(f => f.i < 6).length; this.listo = n > 0;
       this.dice = n ? '' : luces.length ? 'Encontré luces Govee, pero no tus focos del techo. Agrégalos en la app Govee Home.' : 'La llave funciona, pero no hay focos en esa cuenta. Agrégalos en la app Govee Home y conéctalos al WiFi.';
-      this.n = n; this.pinta(); if (n) { await this.revisar(); this.leerVivas(); if (ACT) this.todos(); }
+      this.n = n; this.pinta(); if (n) { await this.revisar(); await Promise.all([this.leerVivas(), this.leerTele()]); if (ACT) this.todos(); }
     } catch (e) { this.dice = this.motivo(e); this.listo = false; this.pinta(); }
   },
   motivo(e) { return e.message === 'llave' ? 'Govee no aceptó esa llave. Cópiala entera, sin espacios.' : e.message === 'muchas' ? 'Govee pidió una pausa por muchas órdenes seguidas. Sigo solo en medio minuto.' : e instanceof TypeError ? 'No hay internet, o Govee no contesta. Prueba de nuevo.' : 'Govee contestó: ' + e.message; },
@@ -419,6 +419,12 @@ const Nube = {
     if (!mal.length) return (this.n === 6 ? 'Tus seis focos están conectados' : `Encontré ${this.n} de 6 focos`) + (tele ? '. La luz de la tele está sin internet' : '');
     return (bien ? `${bien} de ${this.n} focos funcionando. Govee ve sin internet: ` + mal.map(f => LUGARES[f.i].toLowerCase()).join('; ') : 'Tu llave está bien, pero Govee ve tus focos sin internet') + '. Corta la luz en el interruptor 10 segundos y vuelve a prenderla. Los sigo buscando solo.';
   },
+  async leerTele() {                       // la tira de la tele trae sus propias animaciones y se pinta por tramos
+    const f = this.tele; if (!f) return; const s = f.caps.find(c => c.instance === 'segmentedColorRgb'), campo = s && s.parameters && (s.parameters.fields || []).find(x => x.fieldName === 'segment');
+    f.tramos = campo ? ((campo.elementRange && campo.elementRange.max) || 14) + 1 : 0;
+    try { const c = (await this.pedir('device/scenes', { sku: f.sku, device: f.id })).payload.capabilities || []; this.teleVivas = {}; for (const x of c.flatMap(y => (y.parameters && y.parameters.options) || [])) if (x.name && x.value) this.teleVivas[x.name] = x.value; pintaTab(); } catch (e) { }
+  },
+  get tele() { return this.focos.find(f => f.i === 6); },
   async leerVivas() {                      // las animaciones que Govee trae dentro de cada foco: siguen aunque cierres la página
     const f = this.focos.find(x => x.i < 6); if (!f) return;
     try { const c = (await this.pedir('device/scenes', { sku: f.sku, device: f.id })).payload.capabilities || [], o = c.flatMap(x => (x.parameters && x.parameters.options) || []); this.vivas = {}; for (const x of o) if (x.name && x.value) this.vivas[x.name] = x.value; pintaTab(); } catch (e) { }
@@ -441,10 +447,52 @@ const Nube = {
     f.ocupado = false;
   },
   error(t) { if (this.dice !== (t || '')) { this.dice = t || ''; this.pinta(); } },
+  // La tele: si trae una animación del mismo lugar, usa esa. Si no, reparte los colores de la pieza a lo largo de la tira
+  async ponerTele(w, entera) {
+    const f = this.tele; if (!f || f.ocupado) return; f.ocupado = true; f.t = Date.now();
+    try {
+      const prop = this.teleFija && this.teleVivas[this.teleFija] ? this.teleFija : (re => re && Object.keys(this.teleVivas).find(n => re.test(n)))(TELE_ES[ACT]);
+      if (FOCOS[6] !== '1') { if (f.on !== false) { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; f.puesta = null; } }
+      else {
+        if (f.on !== true) { await this.orden(f, 'on_off', 'powerSwitch', 1); f.on = true; f.br = null; f.puesta = null; }
+        if (f.br !== BRILLO) { await this.orden(f, 'range', 'brightness', Math.max(1, Math.round(BRILLO))); f.br = BRILLO; }
+        if (prop) { if (f.puesta !== prop || entera) { await this.orden(f, 'dynamic_scene', 'lightScene', this.teleVivas[prop]); f.puesta = prop; } }
+        else if (f.tramos > 3) {
+          const cols = [0, 1, 2, 3, 4, 5].map(i => w(i).c).filter(c => Math.max(...c) > 12), g = cols.length < 2 ? [w(6).c] : cols.length > 4 ? [cols[0], cols[1], cols[2], cols[3], cols[5] || cols[4]] : cols, paso = f.tramos / g.length;
+          const grupos = g.map((c, j) => [c, [...Array(f.tramos).keys()].filter(t => Math.floor(t / paso) === j)]);
+          const van = entera || f.puesta !== 'tramos' ? grupos : [grupos[this.giraTele = ((this.giraTele || 0) + 1) % grupos.length]];
+          for (const [c, segment] of van) await this.orden(f, 'segment_color_setting', 'segmentedColorRgb', { segment, rgb: c[0] * 65536 + c[1] * 256 + c[2] });
+          f.puesta = 'tramos';
+        } else { const c = w(6).c; if (Math.max(...c) > 7) await this.orden(f, 'color_setting', 'colorRgb', c[0] * 65536 + c[1] * 256 + c[2]); f.puesta = 'color'; }
+      }
+      this.marca(f, false);
+    } catch (e) { this.falla(f, e); } finally { f.ocupado = false; }
+  },
+  async animarTele(nombre) {               // la persona elige qué hace la tira, sin tocar los focos
+    this.teleFija = nombre; guardar('tele_viva', nombre); const f = this.tele; if (!f) return avisar(); f.puesta = null;
+    if (nombre && FOCOS[6] !== '1') { const x = FOCOS.slice(0, 6) + '1'; antesFocos(x); }
+    for (let n = 0; f.ocupado && n < 40; n++) await dormir(100);
+    if (nombre) await this.ponerTele(() => ({ c: [0, 0, 0] }), true); else if (ACT && PY) await this.ponerTele(this.deseo(), true); avisar();
+  },
+  // Revisor: le habla a un foco a la vez y le pregunta a Govee cómo quedó
+  async examen() {
+    const out = []; this.examina = 'Revisando…'; this.pinta();
+    for (const f of [...this.focos].sort((a, b) => a.i - b.i)) {
+      const nom = f.i === 6 ? 'Tele' : LUGARES[f.i]; let l = '';
+      const ver = async () => { const c = (await this.pedir('device/state', { sku: f.sku, device: f.id })).payload.capabilities || [], g = n => { const x = c.find(y => y.instance === n); return x && x.state ? x.state.value : undefined; }; return { linea: g('online'), on: g('powerSwitch'), col: g('colorRgb') }; };
+      try {
+        const a = await ver(); l += a.linea === false ? 'sin internet' : 'en línea';
+        for (const [t, i, v] of [['on_off', 'powerSwitch', 1], ['color_setting', 'colorRgb', 255]]) { try { await this.orden(f, t, i, v); l += i === 'colorRgb' ? ', color aceptado' : ', prender aceptado'; } catch (e) { l += `, ${i === 'colorRgb' ? 'color' : 'prender'} rechazado (${e.message})`; } }
+        await dormir(2500); const b = await ver(); l += b.col === 255 ? ', quedó azul' : `, no cambió (${b.col})`;
+      } catch (e) { l += ' error: ' + e.message; }
+      f.on = null; f.col = null; f.puesta = null; out.push(`${nom}: ${l}`); this.examina = out.join('\n') + (out.length < this.focos.length ? '\nRevisando…' : ''); this.pinta();
+    }
+    return out;
+  },
   todos() {                                // la persona tocó algo: todos los focos altiro, y un rato con cambios más seguidos
     clearTimeout(this.pend); this.pend = setTimeout(async () => {
       if (!this.listo || !PY || !ACT) return; this.viva = null; this.rapido = Date.now() + 120000; const w = this.deseo(), vuelta = this.vuelta = (this.vuelta || 0) + 1;
-      await Promise.all(this.focos.map(async f => { for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (vuelta === this.vuelta && ACT) await this.poner(f, w(f.i)); }));
+      await Promise.all(this.focos.map(async f => { for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (vuelta === this.vuelta && ACT) await (f.i === 6 ? this.ponerTele(w, true) : this.poner(f, w(f.i))); }));
     }, 250);
   },
   async apagar() { clearTimeout(this.pend); this.vuelta = (this.vuelta || 0) + 1; this.viva = null; await Promise.all(this.focos.map(async f => { for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (ACT || this.viva) return; try { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; f.col = null; } catch (e) { this.falla(f, e); } })); },
@@ -452,7 +500,7 @@ const Nube = {
     const v = this.vivas[nombre]; if (!v) return; ACT = null; AUTO = null; clearTimeout(this.pend); this.vuelta = (this.vuelta || 0) + 1; this.viva = nombre; avisar();
     await Promise.all(this.focos.map(async f => {
       for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (this.viva !== nombre) return;
-      try { if (FOCOS[f.i] !== '1') { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; } else { if (f.on !== true) await this.orden(f, 'on_off', 'powerSwitch', 1); f.on = true; f.col = null; f.br = null; if (f.sku === 'H600D') await this.orden(f, 'dynamic_scene', 'lightScene', v); } this.error(); } catch (e) { this.falla(f, e); }
+      try { if (FOCOS[f.i] !== '1') { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; } else { if (f.on !== true) await this.orden(f, 'on_off', 'powerSwitch', 1); f.on = true; f.col = null; f.br = null; if (f.i < 6) await this.orden(f, 'dynamic_scene', 'lightScene', v); else { const q = this.teleFija && this.teleVivas[this.teleFija] ? this.teleFija : this.teleVivas[nombre] ? nombre : ''; if (q) { await this.orden(f, 'dynamic_scene', 'lightScene', this.teleVivas[q]); f.puesta = q; } } } this.error(); } catch (e) { this.falla(f, e); }
     })); avisar();
   },
   brillo() { clearTimeout(this.pb); this.pb = setTimeout(() => { for (const f of this.focos) if (f.on && !f.fuera) this.orden(f, 'range', 'brightness', Math.max(1, Math.round(BRILLO))).then(() => { f.br = BRILLO; }, e => this.falla(f, e)); }, 350); },
@@ -460,7 +508,9 @@ const Nube = {
     if (!this.listo || !PY || !ACT || document.hidden || QUIETO) return; const ahora = Date.now(); if (ahora < this.pausa) return;
     const cada = this.hoy > 9000 ? 20000 : ahora < this.rapido ? 900 : 3000; if (ahora - (this.tMov || 0) < cada) return;
     const w = this.deseo(), dif = f => { const c = w(f.i).c; return f.on === false && Math.max(...c) < 8 ? 0 : !f.col ? 200 : Math.hypot(...c.map((v, j) => Math.sqrt(v * 255) - Math.sqrt(f.col[j] * 255))); };
-    const f = this.focos.filter(x => !x.fuera && !x.ocupado && ahora - x.t > 1500).map(x => [dif(x), x]).sort((a, b) => b[0] - a[0])[0];
+    const f = this.focos.filter(x => x.i < 6 && !x.fuera && !x.ocupado && ahora - x.t > 1500).map(x => [dif(x), x]).sort((a, b) => b[0] - a[0])[0];
+    this.nMov = (this.nMov || 0) + 1; const tl = this.tele;
+    if (this.nMov % 4 === 0 && tl && !tl.fuera && tl.on && tl.puesta === 'tramos') { this.tMov = ahora; return void this.ponerTele(w); }
     if (f && f[0] > 9) { this.tMov = ahora; this.poner(f[1], w(f[1].i)); }
   },
   async mirar() {                          // si la apagaron desde el HomePod, Casa o el interruptor, se respeta
@@ -470,13 +520,16 @@ const Nube = {
   pinta() {
     const c = $('conexion'); c.hidden = false; c.className = 'nube';
     if (!this.si) c.innerHTML = `<div><b>Conecta tus luces por internet</b><p>Sirve en Safari, sin Bluetooth y sin el computador. Pide tu llave en la app Govee Home: Perfil, Configuración, Solicitar clave API. Después pégala aquí.</p><form id="fLlave"><input id="llave" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Llave de Govee" placeholder="Pega tu llave de Govee"><button>Conectar</button></form><small>Queda guardada solo en este aparato.</small>${this.dice ? `<p role="alert">${esc(this.dice)}</p>` : ''}${navigator.bluetooth ? '<button id="porBt">Prefiero usar Bluetooth</button>' : ''}</div>`;
-    else c.innerHTML = `<div class="fila"><span role="status">${esc(this.dice || (this.listo ? this.resumen() : 'Conectando…'))}</span>${this.listo && this.n === 6 && !this.dice && !this.focos.some(f => f.fuera) ? '' : '<button id="otraVez">Buscar de nuevo</button>'}<button id="otraLlave">Cambiar llave</button></div>`;
+    else c.innerHTML = `<div class="fila"><span role="status">${esc(this.dice || (this.listo ? this.resumen() : 'Conectando…'))}</span>${this.listo && this.n === 6 && !this.dice && !this.focos.some(f => f.fuera) ? '' : '<button id="otraVez">Buscar de nuevo</button>'}<button id="examen">Revisar focos</button><button id="otraLlave">Cambiar llave</button></div>${this.examina ? `<pre id="informe">${esc(this.examina)}</pre>` : ''}`;
+    if ($('examen')) $('examen').onclick = () => { if (!/Revisando/.test(this.examina || '')) this.examen(); };
     const f = $('fLlave'); if (f) f.onsubmit = e => { e.preventDefault(); const k = $('llave').value.trim(); if (!k) return; this.llave = k; this.conectar().then(() => { if (/no aceptó/.test(this.dice)) { this.llave = ''; this.pinta(); } else guardar('govee_llave', k); }); };
     if ($('otraVez')) $('otraVez').onclick = () => this.conectar(); if ($('otraLlave')) $('otraLlave').onclick = () => { this.llave = ''; localStorage.removeItem('govee_llave'); this.listo = false; this.focos = []; this.dice = ''; this.pinta(); };
     if ($('porBt')) $('porBt').onclick = () => { guardar('por_bt', true); location.reload(); };
   }
 };
 // por internet no alcanza a mandar relámpagos ni gotas: si el foco trae esa animación por dentro, usa esa
+const TELE_ES = { ob_mar: /sunset/i, ob_llamas: /sunset|flame|fire/i, ob_rosado: /sunset|cherry/i, ob_tropical: /sunset|beach/i, ob_solrojo: /sunset/i, ob_ipanema: /sunset|beach/i, ob_alba: /sunrise/i, ob_primera: /sunrise|morning/i, ob_cordillera: /sunrise/i, ob_bosquealba: /forest|sunrise/i, ob_bosque: /forest/i, ob_selva: /forest|jungle|rainforest/i, ob_tbosque: /thunder|lightn|storm|forest/i, ob_electrica: /thunder|lightn|storm/i, ob_tormenta: /thunder|lightn|storm/i, ob_huracan: /storm|thunder|tornado|lightn/i, ob_granizo: /hail|snow|meteor/i, ob_nevazon: /snow/i, ob_lluvia: /rain(?!bow)/i, ob_volcan: /volcan|lava|fire|flame/i, ob_lava: /lava|volcan|flame/i, ob_fogata: /fire$|flame|bonfire|campfire/i, ob_velas: /candle/i, ob_aurora: /aurora/i, ob_cascada: /waterfall|river|stream/i, ob_bora: /ocean|sea|wave|lake/i, ob_surf: /wave|ocean|sea/i, ob_arrecife: /ocean|sea|underwater|fish/i, ob_fondo: /deep|ocean|sea|underwater/i, ob_marnoche: /ocean|sea|moon/i, ob_estrellas: /star|meteor/i, ob_galaxia: /galaxy|universe|star/i, ob_luciernagas: /firefl/i, ob_miami: /neon|city|party/i, ob_tokio: /neon|city/i, ob_hielo: /ice|snow|winter/i };
+const antesFocos = x => { FOCOS = x; guardar('focos', x); if (PY) py.focos(x); };
 const RAPIDAS = { ob_electrica: /thunder|lightn|storm/i, ob_tormenta: /thunder|lightn|storm/i, ob_tbosque: /thunder|lightn|storm/i, ob_huracan: /hurricane|typhoon|storm/i, ob_granizo: /hail/i, ob_lluvia: /^rain(ing|y)?$/i, ob_nevazon: /^snow(ing)?$/i, ob_fogata: /fire$|flame/i, ob_velas: /candle/i };
 const POR_NUBE = !guardado('por_bt', false) || !navigator.bluetooth;
 if (POR_NUBE) {

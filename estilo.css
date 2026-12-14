@@ -121,3 +121,4 @@ form label{display:block;font-weight:600;font-size:16px;margin-bottom:10px}.camp
 .nube .fila{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.nube .fila span{flex:1 1 160px}.nube .fila button,#porBt,#porNube{min-height:40px;padding:0 14px;border-radius:20px;background:var(--vidrio2);font-weight:600}#porBt{margin-top:12px}#porNube{margin-bottom:12px}.vivas button{min-height:50px;padding:0 20px;font-size:16px}
 @media(max-width:719px){#barra{display:flex;flex-wrap:wrap}#barra::after{content:"";order:2;flex:0 0 100%;height:0;margin-top:-10px}#punto{flex:none;width:36px;height:36px}#nombre{flex:1 1 90px;min-width:0}#nivel,#bFocos,#energia{order:3}#nivel{flex:1 1 120px}#energia{flex:none;width:52px}}
 .vivas{margin-top:14px}
+#informe{white-space:pre-wrap;font:inherit;line-height:1.5;margin:12px 0 0}
