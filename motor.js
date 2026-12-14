@@ -298,7 +298,7 @@ function avisar() {
   let mic = null;
   if (ACT && D.efectos[ACT][5]) mic = !audio ? 'Micrófono apagado' : audio.ctx.state !== 'running' ? 'Micrófono pausado: toca el efecto otra vez'
     : null;
-  onEstado({ viva: POR_NUBE ? Nube.viva : null, tele: POR_NUBE ? Nube.teleFija : '', actual: ACT, auto: AUTO, temp: FIN_TEMP ? Math.max(1, Math.round((FIN_TEMP - Date.now()) / 1000)) : 0,
+  onEstado({ viva: POR_NUBE ? Nube.viva : null, vivaK: POR_NUBE && Nube.viva ? Nube.vivaK : null, tele: POR_NUBE ? Nube.teleFija : '', teleSola: POR_NUBE && Nube.teleSola, actual: ACT, auto: AUTO, temp: FIN_TEMP ? Math.max(1, Math.round((FIN_TEMP - Date.now()) / 1000)) : 0,
     dj: DJ, mic, brillo: BRILLO, velocidad: VEL, quieto: QUIETO, luz: LUZ, pulso: PULSO_M, focos: FOCOS, mio: MIO });
 }
 
@@ -374,7 +374,40 @@ const Motor = {
 // La página le habla al servidor de Govee y los focos reciben la orden por el WiFi.
 // La llave es de la persona: se guarda solo en este aparato y solo se le manda a Govee.
 const GOVEE = 'https://openapi.api.govee.com/router/api/v1/', CAP = 'devices.capabilities.';
+// Los efectos de la tira: [nombre, qué se ve, foto, movimiento, colores]
+const TELES = {
+  t_sol: ['Puesta de sol', 'El sol baja por la mitad y la noche entra por las puntas', 2168, 'sol', 'ffa000 ff4c00 ff0c4c b000d0 2a00ff'],
+  t_llamas: ['Cielo en llamas', 'Rojo, fucsia y naranjo fuerte', [28844, 0], 'sol', 'ffa000 ff4c00 ff0800 ff0084 9000ff'],
+  t_rayos: ['Tormenta eléctrica', 'Azul profundo y descargas que saltan', '4059', 'rayo', '2200ff 0014ff 5a00ff d8e6ff'],
+  t_lava: ['Lava', 'Un río de fuego que camina', 4426, 'corre', 'd00010 ff0800 ff4c00 ffa000 ff2200'],
+  t_olas: ['Olas', 'Nacen al medio y revientan en las puntas', [7194, 0], 'centro', '0014ff 0048ff 00c8ff 00ffd0'],
+  t_caribe: ['Caribe', 'Turquesa que se mueve como agua', 2890, 'seda', '00ffa0 00ffd0 00c8ff 0090ff'],
+  t_aurora: ['Aurora', 'Verde y violeta que se doblan', [4033, 0], 'seda', '00ff70 00ffa0 0048ff 9000ff f000c8'],
+  t_fugaz: ['Estrella fugaz', 'Cruza de lado a lado sobre azul noche', [4124, 0], 'fugaz', '1000c0 3a00ff 0014ff e6efff'],
+  t_fuego: ['Fogata', 'Brasas que respiran detrás de la pantalla', 22730, 'fuego', 'd00010 ff0800 ff2200 ff4c00 ff9000'],
+  t_neon: ['Neón', 'Fucsia y celeste dando la vuelta', [5399, 0], 'corre', 'ff0084 9000ff 0048ff 00c8ff'],
+  t_duelo: ['Rojo contra azul', 'Se empujan sin parar', [4332, 0], 'dos', 'ff0800 ff0060 0014ff'],
+  t_galaxia: ['Galaxia', 'Violeta, azul y magenta que giran', [4148, 0], 'corre', '0014ff 4400ff 9000ff f000c8'],
+  t_bosque: ['Bosque', 'Verdes con un rayo de sol', [5040, 1], 'seda', '00ff24 00ff70 00c060 ffa000'],
+  t_iris: ['Arcoíris', 'Todos los colores, caminando', [48407, 0], 'corre', 'ff0800 ff7c00 ffe000 00ff24 00c8ff 4400ff ff0084']
+};
+const MOV_TIRA = { puesta: 'sol', horizonte: 'sol', llamas: 'sol', sol_tormenta: 'sol', amanece: 'sol', olas: 'centro', cascada: 'centro', orbita: 'corre', huracan: 'corre', galaxia: 'corre', neon: 'corre', ruta: 'corre', escampa: 'corre', tormenta: 'rayo', electrica: 'rayo', granizo: 'rayo', lluvia: 'fugaz', estrellas: 'fugaz', bichos: 'fugaz', eclipse: 'fugaz', brasas: 'fuego', velas: 'fuego', volcan: 'fuego', dos: 'dos' };
+const COLOR_PRUEBA = [['ff0000', 'Rojo'], ['00ff00', 'Verde'], ['0000ff', 'Azul'], ['ffc800', 'Amarillo'], ['ff00c8', 'Fucsia'], ['ffffff', 'Blanco']];
+const suerte = (a, b) => { const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return x - Math.floor(x); };
+// Qué color de la paleta le toca al punto x (0..1) de la tira.  Van en bandas enteras: así cada orden mueve un pedazo grande
+function tira(mov, n, x, t) {
+  const c = Math.abs(2 * x - 1), k = v => Math.max(0, Math.min(n - 1, Math.floor(v * n))), da = v => Math.floor((v % 1 + 1) % 1 * n), seda = m => Math.max(0, Math.min(m - 1, Math.floor((.5 + .27 * Math.sin(x * 5.2 + t / 5) + .27 * Math.sin(x * 8.6 - t / 7.3)) * m)));
+  if (mov === 'sol') return k(c * .62 + .42 * (.5 - .5 * Math.cos(t / 9)));
+  if (mov === 'corre') return da(x - t / 14);
+  if (mov === 'centro') return da(c * .9 - t / 8);
+  if (mov === 'dos') return x < .5 + .34 * Math.sin(t / 5) - .07 ? 0 : x < .5 + .34 * Math.sin(t / 5) + .07 && n > 2 ? 1 : n - 1;
+  if (mov === 'rayo') { const j = Math.floor(t / 6), q = t % 6; return q < 1.1 && Math.abs(x - suerte(j, 3)) < .2 + .25 * suerte(j, 5) ? n - 1 : seda(n - 1); }
+  if (mov === 'fugaz') { const p = t / 6 % 1.5; return Math.abs(x - (Math.floor(t / 9) % 2 ? 1 - p : p)) < .09 ? n - 1 : seda(Math.max(1, n - 1)); }
+  if (mov === 'fuego') return k(.15 + .42 * suerte(Math.floor(x * 6), Math.floor(t / 1.6 + x * 3)) + .38 * (1 - c));
+  return seda(n);
+}
 const Nube = {
+  barras: guardado('barras', null), barrasFuera: guardado('barras_fuera', false), teleSola: false, vivaK: null, prueba: null, tT: 0, tA: performance.now(),
   llave: guardado('govee_llave', ''), focos: [], vivas: {}, viva: null, teleVivas: {}, teleFija: guardado('tele_viva', ''), listo: false, pausa: 0, rapido: 0, brilloMandado: 0, pend: 0, dice: '',
   get si() { return !!this.llave },
   async pedir(ruta, cuerpo) {
@@ -394,8 +427,8 @@ const Nube = {
       this.focos = [];
       for (const d of luces) {              // cada foco a su lugar en la pieza: por su número de serie y, si no calza, por orden
         const id = String(d.device).replace(/\W/g, '').toUpperCase(), q = Object.entries(NOMBRES).find(([f]) => id.endsWith(f) || (d.deviceName || '').toUpperCase().replace(/\W/g, '').endsWith(f));
-        const lugar = q ? q[1] : d.sku === 'H605A' ? 6 : -1, f = { sku: d.sku, id: d.device, caps: d.capabilities || [], i: lugar, nombre: d.deviceName, on: null, col: null, t: 0, ocupado: false };
-        if (lugar < 0) resto.push(f); else if (lugar < 6) libres.splice(libres.indexOf(lugar), 1); this.focos.push(f);
+        const suyo = guardado('lugares', {})[d.device], lugar = suyo !== undefined ? suyo : q ? q[1] : d.sku === 'H605A' ? 6 : -1, f = { sku: d.sku, id: d.device, caps: d.capabilities || [], i: lugar, nombre: d.deviceName, on: null, col: null, t: 0, ocupado: false };
+        if (lugar < 0) resto.push(f); else if (lugar < 6) libres.includes(lugar) && libres.splice(libres.indexOf(lugar), 1); this.focos.push(f);
       }
       for (const f of resto.sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es', { numeric: true }))) f.i = f.sku === 'H600D' && libres.length ? libres.shift() : -1;
       this.focos = this.focos.filter(f => f.i >= 0);
@@ -412,7 +445,7 @@ const Nube = {
       catch (e) { if (/offline/i.test(e.message)) this.marca(f, true); }
     })); this.pinta();
   },
-  marca(f, fuera) { if (!!f.fuera === fuera) return; f.fuera = fuera; f.on = null; f.col = null; this.pinta(); if (!fuera && (ACT || this.viva)) setTimeout(() => this.viva ? this.animar(this.viva) : this.todos(), 300); },
+  marca(f, fuera) { if (!!f.fuera === fuera) return; f.fuera = fuera; f.on = null; f.col = null; this.pinta(); if (!fuera && (ACT || this.viva)) setTimeout(() => this.viva ? this.animar(this.viva, this.vivaK) : this.todos(), 300); },
   falla(f, e) { if (/offline/i.test(e.message)) this.marca(f, true); else this.error(this.motivo(e)); },
   resumen() {
     const mal = this.focos.filter(f => f.fuera && f.i < 6).sort((a, b) => a.i - b.i), tele = this.focos.some(f => f.fuera && f.i === 6), bien = this.n - mal.length;
@@ -447,32 +480,67 @@ const Nube = {
     f.ocupado = false;
   },
   error(t) { if (this.dice !== (t || '')) { this.dice = t || ''; this.pinta(); } },
-  // La tele: si trae una animación del mismo lugar, usa esa. Si no, reparte los colores de la pieza a lo largo de la tira
-  async ponerTele(w, entera) {
-    const f = this.tele; if (!f || f.ocupado) return; f.ocupado = true; f.t = Date.now();
+  // ---- La tele ----
+  // Las dos barras comparten la caja con la tira: son tramos como los demás y siempre se pintan de negro.
+  relojTele() { const a = performance.now(); if (!QUIETO) this.tT += (a - this.tA) / 1000 * VEL / 100; this.tA = a; return this.tT; },
+  papelTele() {                            // qué tiene que hacer la tira ahora: [movimiento, colores]
+    const p = TELES[this.teleFija]; if (p) return [p[3], p[4].split(' ')];
+    const k = this.viva ? this.vivaK : ACT, o = k && D.obras[k === 'mi_efecto' && MIO ? String(MIO.mov).replace(/^=/, '') : k];
+    if (o) { let pal = k === 'mi_efecto' ? MIO.colores.map(aHex) : o[1]; if (o[0] === 'amanece') pal = [...pal].reverse(); if (o[0] === 'escampa') pal = TELES.t_iris[4].split(' '); return [MOV_TIRA[o[0]] || 'seda', pal]; }
+    if (!ACT || !PY) return ['seda', ['9000ff', '0048ff', 'ff0084']];
+    const w = this.deseo(), cols = [0, 5, 1, 4, 6].map(i => w(i).c).filter(c => Math.max(...c) > 12).map(aHex); return ['seda', [...new Set(cols)].slice(0, 4)];
+  },
+  gruposTele(f) {                          // los tramos que hay que cambiar, juntos por color
+    const [mov, pal] = this.papelTele(), b = new Set(this.barrasFuera ? [] : this.barras || []), t = this.relojTele(), van = [...Array(f.tramos).keys()].filter(j => !b.has(j)), g = {};
+    const quiere = j => pal.length ? pal[tira(mov, pal.length, van.length > 1 ? van.indexOf(j) / (van.length - 1) : .5, t)] : '000000';
+    f.seg = f.seg || []; for (let j = 0; j < f.tramos; j++) { const c = b.has(j) ? '000000' : quiere(j); if (f.seg[j] !== c) (g[c] = g[c] || []).push(j); }
+    return Object.entries(g).sort((x, y) => y[1].length - x[1].length);
+  },
+  async pintaTramos(f, c, segment) {
+    const rgb = parseInt(c, 16);
+    try { await this.orden(f, 'segment_color_setting', 'segmentedColorRgb', { segment, rgb }); }
+    catch (e) { if (rgb || /offline|muchas|llave/i.test(e.message) || !f.caps.some(x => x.instance === 'segmentedBrightness')) throw e; await this.orden(f, 'segment_color_setting', 'segmentedBrightness', { segment, brightness: 0 }); }
+    for (const j of segment) f.seg[j] = c;
+  },
+  async ponerTele(entera) {
+    const f = this.tele; if (!f || f.ocupado || this.prueba) return; f.ocupado = true; f.t = Date.now();
     try {
-      const prop = this.teleFija && this.teleVivas[this.teleFija] ? this.teleFija : (re => re && Object.keys(this.teleVivas).find(n => re.test(n)))(TELE_ES[ACT]);
-      if (FOCOS[6] !== '1') { if (f.on !== false) { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; f.puesta = null; } }
+      const propia = this.barrasFuera && this.teleVivas[this.teleFija] ? this.teleFija : '';
+      if (FOCOS[6] !== '1') { if (f.on !== false) { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; f.puesta = null; f.seg = null; } }
       else {
-        if (f.on !== true) { await this.orden(f, 'on_off', 'powerSwitch', 1); f.on = true; f.br = null; f.puesta = null; }
+        if (f.on !== true) { await this.orden(f, 'on_off', 'powerSwitch', 1); f.on = true; f.br = null; f.puesta = null; f.seg = null; }
         if (f.br !== BRILLO) { await this.orden(f, 'range', 'brightness', Math.max(1, Math.round(BRILLO))); f.br = BRILLO; }
-        if (prop) { if (f.puesta !== prop || entera) { await this.orden(f, 'dynamic_scene', 'lightScene', this.teleVivas[prop]); f.puesta = prop; } }
+        if (propia) { if (f.puesta !== propia || entera) { await this.orden(f, 'dynamic_scene', 'lightScene', this.teleVivas[propia]); f.puesta = propia; f.seg = null; } }
         else if (f.tramos > 3) {
-          const cols = [0, 1, 2, 3, 4, 5].map(i => w(i).c).filter(c => Math.max(...c) > 12), g = cols.length < 2 ? [w(6).c] : cols.length > 4 ? [cols[0], cols[1], cols[2], cols[3], cols[5] || cols[4]] : cols, paso = f.tramos / g.length;
-          const grupos = g.map((c, j) => [c, [...Array(f.tramos).keys()].filter(t => Math.floor(t / paso) === j)]);
-          const van = entera || f.puesta !== 'tramos' ? grupos : [grupos[this.giraTele = ((this.giraTele || 0) + 1) % grupos.length]];
-          for (const [c, segment] of van) await this.orden(f, 'segment_color_setting', 'segmentedColorRgb', { segment, rgb: c[0] * 65536 + c[1] * 256 + c[2] });
-          f.puesta = 'tramos';
-        } else { const c = w(6).c; if (Math.max(...c) > 7) await this.orden(f, 'color_setting', 'colorRgb', c[0] * 65536 + c[1] * 256 + c[2]); f.puesta = 'color'; }
+          if (f.puesta !== 'tramos') { f.seg = null; if (!f.suave && f.caps.some(c => c.instance === 'gradientToggle')) { f.suave = true; await this.orden(f, 'toggle', 'gradientToggle', 1).catch(() => { }); } f.puesta = 'tramos'; }
+          const g = this.gruposTele(f); for (const [c, l] of entera ? g : g.slice(0, 1)) { if (this.prueba) break; await this.pintaTramos(f, c, l); }
+        } else { const [m, pal] = this.papelTele(), c = pal[Math.floor(this.relojTele() / 12) % (pal.length || 1)]; if (c && f.color !== c) { await this.orden(f, 'color_setting', 'colorRgb', parseInt(c, 16)); f.color = c; } f.puesta = 'color'; }
       }
       this.marca(f, false);
     } catch (e) { this.falla(f, e); } finally { f.ocupado = false; }
   },
+  async libre(f) { for (let n = 0; f.ocupado && n < 60; n++) await dormir(100); },
   async animarTele(nombre) {               // la persona elige qué hace la tira, sin tocar los focos
-    this.teleFija = nombre; guardar('tele_viva', nombre); const f = this.tele; if (!f) return avisar(); f.puesta = null;
-    if (nombre && FOCOS[6] !== '1') { const x = FOCOS.slice(0, 6) + '1'; antesFocos(x); }
-    for (let n = 0; f.ocupado && n < 40; n++) await dormir(100);
-    if (nombre) await this.ponerTele(() => ({ c: [0, 0, 0] }), true); else if (ACT && PY) await this.ponerTele(this.deseo(), true); avisar();
+    this.teleFija = nombre; guardar('tele_viva', nombre); const f = this.tele; if (!f) return avisar(); f.puesta = null; f.color = null; this.tT = 0; this.tA = performance.now();
+    if (nombre && FOCOS[6] !== '1') antesFocos(FOCOS.slice(0, 6) + '1');
+    this.teleSola = !!nombre && !ACT && !this.viva; this.rapido = Date.now() + 120000; if (this.teleSola) { VEL = 100; QUIETO = false; } avisar(); await this.libre(f);
+    if (nombre || ACT || this.viva) await this.ponerTele(true); else if (f.on) await this.orden(f, 'on_off', 'powerSwitch', 0).then(() => { f.on = false; f.seg = null; }, e => this.falla(f, e)); avisar();
+  },
+  async probarBarras(l) {                  // pinta seis pedazos de seis colores; lo que no está en duda queda negro
+    const f = this.tele, q = l || [...Array(f.tramos).keys()], n = Math.min(COLOR_PRUEBA.length, q.length); this.prueba = [...Array(n)].map((_, j) => q.filter((_, i) => Math.floor(i * n / q.length) === j)); await this.libre(f); f.ocupado = true;
+    try {
+      f.seg = []; if (f.on !== true) await this.orden(f, 'on_off', 'powerSwitch', 1); f.on = true; await this.orden(f, 'range', 'brightness', 100); f.br = null;
+      const resto = [...Array(f.tramos).keys()].filter(j => !q.includes(j)); if (resto.length) await this.pintaTramos(f, '000000', resto);
+      for (const [j, g] of this.prueba.entries()) { await this.pintaTramos(f, COLOR_PRUEBA[j][0], g); await dormir(150); }
+      this.error();
+    } catch (e) { this.falla(f, e); } f.ocupado = false;
+  },
+  guardarBarras(l) { if (l) { this.barras = l; guardar('barras', l); } this.prueba = null; this.trasBarras(); },
+  sinBarras(si) { this.barrasFuera = si; guardar('barras_fuera', si); this.trasBarras(); },
+  trasBarras() { const f = this.tele; if (!f) return; f.puesta = null; f.seg = null; if (ACT || this.viva || this.teleSola) this.libre(f).then(() => this.ponerTele(true)); else this.orden(f, 'on_off', 'powerSwitch', 0).then(() => { f.on = false; }, e => this.falla(f, e)); },
+  async solo(f) {                          // un solo foco prendido, para saber cuál es
+    await Promise.all(this.focos.map(async x => { await this.libre(x); x.col = null; x.br = null; try { if (x !== f && x.on !== false) { await this.orden(x, 'on_off', 'powerSwitch', 0); x.on = false; } } catch (e) { this.falla(x, e); } }));
+    try { await this.orden(f, 'on_off', 'powerSwitch', 1); f.on = true; await this.orden(f, 'color_setting', 'colorRgb', 255); } catch (e) { this.falla(f, e); }
   },
   // Revisor: le habla a un foco a la vez y le pregunta a Govee cómo quedó
   async examen() {
@@ -489,41 +557,44 @@ const Nube = {
     }
     return out;
   },
-  todos() {                                // la persona tocó algo: todos los focos altiro, y un rato con cambios más seguidos
+  todos(pasos) {                           // la persona tocó algo: todos los focos altiro, o en fila cuando la pieza te recibe
     clearTimeout(this.pend); this.pend = setTimeout(async () => {
-      if (!this.listo || !PY || !ACT) return; this.viva = null; this.rapido = Date.now() + 120000; const w = this.deseo(), vuelta = this.vuelta = (this.vuelta || 0) + 1;
-      await Promise.all(this.focos.map(async f => { for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (vuelta === this.vuelta && ACT) await (f.i === 6 ? this.ponerTele(w, true) : this.poner(f, w(f.i))); }));
-    }, 250);
+      if (!this.listo || !PY || !ACT) return; this.viva = null; this.teleSola = false; this.rapido = Date.now() + 120000; const vuelta = this.vuelta = (this.vuelta || 0) + 1;
+      const va = async f => { await this.libre(f); if (vuelta === this.vuelta && ACT) await (f.i === 6 ? this.ponerTele(true) : this.poner(f, this.deseo()(f.i))); };
+      if (!pasos) return void Promise.all(this.focos.map(va));
+      for (const l of [...pasos, [6]]) { if (vuelta !== this.vuelta) return; const van = this.focos.filter(f => l.includes(f.i)); if (van.length) await Promise.race([Promise.all(van.map(va)), dormir(2500)]); }
+    }, pasos ? 0 : 250);
   },
-  async apagar() { clearTimeout(this.pend); this.vuelta = (this.vuelta || 0) + 1; this.viva = null; await Promise.all(this.focos.map(async f => { for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (ACT || this.viva) return; try { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; f.col = null; } catch (e) { this.falla(f, e); } })); },
-  async animar(nombre) {                   // una animación de Govee en los focos elegidos
-    const v = this.vivas[nombre]; if (!v) return; ACT = null; AUTO = null; clearTimeout(this.pend); this.vuelta = (this.vuelta || 0) + 1; this.viva = nombre; avisar();
+  async apagar() { clearTimeout(this.pend); this.vuelta = (this.vuelta || 0) + 1; this.viva = null; this.teleSola = false; await Promise.all(this.focos.map(async f => { for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (ACT || this.viva || this.teleSola) return; try { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; f.col = null; f.seg = null; } catch (e) { this.falla(f, e); } })); },
+  async animar(nombre, k) {                   // una animación de Govee en los focos elegidos
+    const v = this.vivas[nombre]; if (!v) return; ACT = null; AUTO = null; clearTimeout(this.pend); this.vuelta = (this.vuelta || 0) + 1; this.viva = nombre; this.vivaK = k || null; this.teleSola = false; avisar();
     await Promise.all(this.focos.map(async f => {
-      for (let n = 0; f.ocupado && n < 40; n++) await dormir(100); if (this.viva !== nombre) return;
-      try { if (FOCOS[f.i] !== '1') { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; } else { if (f.on !== true) await this.orden(f, 'on_off', 'powerSwitch', 1); f.on = true; f.col = null; f.br = null; if (f.i < 6) await this.orden(f, 'dynamic_scene', 'lightScene', v); else { const q = this.teleFija && this.teleVivas[this.teleFija] ? this.teleFija : this.teleVivas[nombre] ? nombre : ''; if (q) { await this.orden(f, 'dynamic_scene', 'lightScene', this.teleVivas[q]); f.puesta = q; } } } this.error(); } catch (e) { this.falla(f, e); }
+      await this.libre(f); if (this.viva !== nombre) return; if (f.i === 6) return this.ponerTele(true);
+      try { if (FOCOS[f.i] !== '1') { await this.orden(f, 'on_off', 'powerSwitch', 0); f.on = false; } else { if (f.on !== true) await this.orden(f, 'on_off', 'powerSwitch', 1); f.on = true; f.col = null; f.br = null; if (f.i < 6) await this.orden(f, 'dynamic_scene', 'lightScene', v); } this.error(); } catch (e) { this.falla(f, e); }
     })); avisar();
   },
   brillo() { clearTimeout(this.pb); this.pb = setTimeout(() => { for (const f of this.focos) if (f.on && !f.fuera) this.orden(f, 'range', 'brightness', Math.max(1, Math.round(BRILLO))).then(() => { f.br = BRILLO; }, e => this.falla(f, e)); }, 350); },
   latir() {                                // movimiento: de a un foco, el que más se quedó atrás. Govee deja unas 10.000 órdenes al día
-    if (!this.listo || !PY || !ACT || document.hidden || QUIETO) return; const ahora = Date.now(); if (ahora < this.pausa) return;
-    const cada = this.hoy > 9000 ? 20000 : ahora < this.rapido ? 900 : 3000; if (ahora - (this.tMov || 0) < cada) return;
+    const t = this.relojTele(); if (!this.listo || document.hidden || QUIETO || this.prueba) return; const ahora = Date.now(); if (ahora < this.pausa) return;
+    const ritmo = Math.max(.45, Math.min(2.2, 100 / VEL)), cada = this.hoy > 9000 ? 20000 : (ahora < this.rapido ? 800 : 3600) * ritmo, tl = this.tele;
+    if (tl && !tl.fuera && !tl.ocupado && tl.on && ['tramos', 'color'].includes(tl.puesta) && (ACT || this.viva || this.teleSola) && ahora - (this.tTele || 0) >= Math.max(520, cada)) { this.tTele = ahora; this.ponerTele(); }
+    if (!PY || !ACT || ahora - (this.tMov || 0) < cada) return;
     const w = this.deseo(), dif = f => { const c = w(f.i).c; return f.on === false && Math.max(...c) < 8 ? 0 : !f.col ? 200 : Math.hypot(...c.map((v, j) => Math.sqrt(v * 255) - Math.sqrt(f.col[j] * 255))); };
-    const f = this.focos.filter(x => x.i < 6 && !x.fuera && !x.ocupado && ahora - x.t > 1500).map(x => [dif(x), x]).sort((a, b) => b[0] - a[0])[0];
-    this.nMov = (this.nMov || 0) + 1; const tl = this.tele;
-    if (this.nMov % 4 === 0 && tl && !tl.fuera && tl.on && tl.puesta === 'tramos') { this.tMov = ahora; return void this.ponerTele(w); }
+    const f = this.focos.filter(x => x.i < 6 && !x.fuera && !x.ocupado && ahora - x.t > 1500 * Math.min(1, ritmo)).map(x => [dif(x), x]).sort((a, b) => b[0] - a[0])[0];
     if (f && f[0] > 9) { this.tMov = ahora; this.poner(f[1], w(f[1].i)); }
   },
   async mirar() {                          // si la apagaron desde el HomePod, Casa o el interruptor, se respeta
     if (!this.listo || !(ACT || this.viva) || document.hidden) return; const l = this.focos.filter(f => f.i < 6 && f.on && !f.fuera && !f.ocupado); if (!l.length) return; const f = l[this.gira = ((this.gira || 0) + 1) % l.length];
     try { const s = (await this.pedir('device/state', { sku: f.sku, device: f.id })).payload.capabilities.find(c => c.instance === 'powerSwitch'); if (s && s.state && s.state.value === 0 && f.on && Date.now() - f.t > 8000) { for (const x of this.focos) { x.on = null; x.col = null; } ACT = null; AUTO = null; this.viva = null; avisar(); } } catch (e) { }
   },
+  otraLlave() { this.llave = ''; localStorage.removeItem('govee_llave'); this.listo = false; this.focos = []; this.dice = ''; this.examina = ''; this.pinta(); },
   pinta() {
-    const c = $('conexion'); c.hidden = false; c.className = 'nube';
+    const c = $('conexion'); c.hidden = !!(this.si && this.listo && this.n === 6 && !this.dice && !this.examina && !this.focos.some(f => f.fuera)); c.className = 'nube';
     if (!this.si) c.innerHTML = `<div><b>Conecta tus luces por internet</b><p>Sirve en Safari, sin Bluetooth y sin el computador. Pide tu llave en la app Govee Home: Perfil, Configuración, Solicitar clave API. Después pégala aquí.</p><form id="fLlave"><input id="llave" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Llave de Govee" placeholder="Pega tu llave de Govee"><button>Conectar</button></form><small>Queda guardada solo en este aparato.</small>${this.dice ? `<p role="alert">${esc(this.dice)}</p>` : ''}${navigator.bluetooth ? '<button id="porBt">Prefiero usar Bluetooth</button>' : ''}</div>`;
     else c.innerHTML = `<div class="fila"><span role="status">${esc(this.dice || (this.listo ? this.resumen() : 'Conectando…'))}</span>${this.listo && this.n === 6 && !this.dice && !this.focos.some(f => f.fuera) ? '' : '<button id="otraVez">Buscar de nuevo</button>'}<button id="examen">Revisar focos</button><button id="otraLlave">Cambiar llave</button></div>${this.examina ? `<pre id="informe">${esc(this.examina)}</pre>` : ''}`;
     if ($('examen')) $('examen').onclick = () => { if (!/Revisando/.test(this.examina || '')) this.examen(); };
     const f = $('fLlave'); if (f) f.onsubmit = e => { e.preventDefault(); const k = $('llave').value.trim(); if (!k) return; this.llave = k; this.conectar().then(() => { if (/no aceptó/.test(this.dice)) { this.llave = ''; this.pinta(); } else guardar('govee_llave', k); }); };
-    if ($('otraVez')) $('otraVez').onclick = () => this.conectar(); if ($('otraLlave')) $('otraLlave').onclick = () => { this.llave = ''; localStorage.removeItem('govee_llave'); this.listo = false; this.focos = []; this.dice = ''; this.pinta(); };
+    if ($('otraVez')) $('otraVez').onclick = () => this.conectar(); if ($('otraLlave')) $('otraLlave').onclick = () => this.otraLlave();
     if ($('porBt')) $('porBt').onclick = () => { guardar('por_bt', true); location.reload(); };
   }
 };
@@ -537,10 +608,13 @@ if (POR_NUBE) {
   Object.assign(Motor, {
     nube: Nube,
     async iniciar() { $('cargando').hidden = false; Nube.hoy = guardado('govee_dia', ['', 0])[0] === new Date().toDateString() ? guardado('govee_dia', ['', 0])[1] : 0; Nube.pinta(); if (Nube.si) Nube.conectar(); avisar(); try { await cargarMotor(); if (ACT) Nube.todos(); } catch (e) { $('cargando').textContent = 'No se pudo preparar la página. Revisa tu internet y recárgala.'; } setInterval(() => Nube.latir(), 300); setInterval(() => Nube.mirar(), 60000); setInterval(() => { if (Nube.listo && !document.hidden && Nube.focos.some(f => f.fuera && f.i < 6)) Nube.revisar(); }, 20000); },
-    prender(k) { const r = RAPIDAS[k], n = r && Object.keys(Nube.vivas).find(x => r.test(x)); if (n) return Nube.animar(n); AUTO = null; Nube.viva = null; encender(k); Nube.todos(); avisar(); },
+    prender(k) { const r = RAPIDAS[k], n = r && Object.keys(Nube.vivas).find(x => r.test(x)); if (n) { VEL = 100; QUIETO = false; return Nube.animar(n, k); } AUTO = null; Nube.viva = null; Nube.teleSola = false; encender(k); Nube.todos(); avisar(); },
     pintar(cols) { if (PY) py.pintar(JSON.stringify(cols)); if (ACT !== 'pintar') this.prender('pintar'); else Nube.todos(); },
-    ajustar(q, v) { antes.ajustar.call(this, q, v); if (q === 'brillo') Nube.brillo(); },
-    focos(x) { antes.focos.call(this, x); if (Nube.viva) Nube.animar(Nube.viva); else if (ACT) Nube.todos(); },
+    ajustar(q, v) { if (q === 'velocidad') this.aMano(); antes.ajustar.call(this, q, v); if (q === 'brillo') Nube.brillo(); else { Nube.rapido = Date.now() + 120000; avisar(); } },
+    quieto(si) { this.aMano(); antes.quieto.call(this, si); if (!si) Nube.rapido = Date.now() + 120000; },
+    aMano() { const k = Nube.viva && Nube.vivaK; if (k) { Nube.viva = null; encender(k); Nube.todos(); } },      // la animación del foco tiene una sola velocidad: pasa a la nuestra, que sí se regula
+    async recibir(k) { Nube.viva = null; AUTO = null; encender(k); avisar(); for (let n = 0; n < 160 && !(PY && Nube.listo); n++) await dormir(250); if (ACT === k) Nube.todos(DESDE_PUERTA); },
+    focos(x) { antes.focos.call(this, x); if (Nube.viva) Nube.animar(Nube.viva, Nube.vivaK); else if (ACT) Nube.todos(); else if (Nube.teleSola) { if (x[6] === '1') Nube.ponerTele(true); else Nube.apagar(); } },
     luz(n) { antes.luz.call(this, n); if (ACT) Nube.todos(); }
   });
 }

@@ -1,6 +1,6 @@
 "use strict";
 // Dormitorio: la página.  Cómo se manejan las luces lo sabe motor.js (celu por Bluetooth, o Mac por WiFi).
-const VERSION = '41';
+const VERSION = '42';
 const $ = id => document.getElementById(id);
 const guardado = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
@@ -18,7 +18,11 @@ const trazo = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${TRAZO[n]}</svg
 let D = null, S = { actual: null, auto: null, temp: 0, dj: null, brillo: 100, velocidad: 100, quieto: false }, tocado = 0;
 let FAV = guardado('fav', []), MIAS = guardado('inventos', []), INV = guardado('invento', null), ULTIMA = guardado('ultima', 'cielo');
 let CHIP = guardado('chip34', 'Atardecer'), ABIERTOS = new Set(), ESCONDIDOS = new Set(), PINT = null, HOJA = null, TAB = 'Ambientes', ABRE = {}, NOMBRE_YO = guardado('nombre', '');
-const LUGARES = ['Izquierda, cerca', 'Izquierda, centro', 'Izquierda, fondo', 'Derecha, fondo', 'Derecha, centro', 'Derecha, cerca'];
+const LUGARES = ['Foco 1, junto a la tele', 'Foco 2, en la ventana', 'Foco 3, cama lado ventana', 'Foco 4, cama lado puerta', 'Foco 5, en la puerta', 'Foco 6, en el clóset'];
+// La pieza vista desde arriba, mirando la tele desde la cama: cada foco en su lugar del riel (en % del dibujo)
+const PUESTOS = [[16, 20], [16, 62], [24, 84], [63, 84], [84, 66], [84, 20]], DESDE_PUERTA = [[4], [3, 5], [2, 0], [1]];
+const RIEL = '<svg class="riel" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M84 16V84H16V16H44"/></svg>';
+const planoHTML = dato => `<div class="plano"><span class="m tele">Tele</span><span class="m closet">Clóset</span><span class="m ventana">Ventana</span><span class="m cama">Cama</span><span class="m puerta">Puerta</span>${RIEL}${PUESTOS.map(([x, y], i) => `<button data-${dato}="${i}" aria-label="${LUGARES[i]}" style="left:${x}%;top:${y}%"><i>${i + 1}</i></button>`).join('')}</div>`;
 const COMP = {};
 function compilar(txt) {            // igual que _compilar en efectos.py
   if (COMP[txt]) return COMP[txt];
@@ -128,13 +132,27 @@ function pintaHora() {
   const p = parteDelDia(); if (p !== pintaHora.p) { pintaHora.p = p; Fondo.pensar(); }
 }
 setInterval(pintaHora, 10000);
-function bienvenida() {                    // al abrir la página después de un rato: primero te saluda
-  const hace = Date.now() - guardado('visto', 0), sigue = () => document.body.classList.remove('saluda'); guardar('visto', Date.now());
+// ======================= La bienvenida: se prende la luz de la puerta y la pieza te recibe =======================
+const TE_ESPERA = { Amanecer: 'alba primera cordillera f19243', 'Día': 'bora f7194 f50566 f44974', Atardecer: 'mar tropical f28844 f2168', Noche: 'miami f4148 aurora f4038 rosado marnoche' };
+let LLEGA = null;
+function bienvenida() {
+  const hace = Date.now() - guardado('visto', 0), cuerpo = document.body, sigue = () => { cuerpo.classList.remove('saluda', 'entra'); $('entrar').hidden = true; }; guardar('visto', Date.now());
+  const ks = TE_ESPERA[parteDelDia()].split(' ').map(x => 'ob_' + x).filter(x => D.efectos[x] && x !== ULTIMA); LLEGA = uno(ks);
+  const puerta = () => {                   // pantalla oscura y un solo foco prendido: el de la puerta
+    $('techo').innerHTML = RIEL + PUESTOS.map(([x, y], i) => { const c = D.obras[LLEGA][1]; return `<i style="left:${x}%;top:${y}%;--l:#${c[i % c.length]}"${i === 4 ? ' class="si"' : ''}></i>`; }).join('');
+    $('espera').textContent = `Te espera ${D.efectos[LLEGA][0]}`; $('entrar').hidden = false; $('bEntrar').focus({ preventScroll: true });
+  };
+  $('bEntrar').onclick = () => {
+    const f = $('techo').querySelectorAll('i'), ya = QUIETO_PAGINA ? 0 : 620; cuerpo.classList.add('entra');
+    hablar(`${saludar()}. ${uno(['Qué bueno que llegaste.', 'Tu pieza te estaba esperando.', 'Bienvenida la calma.', 'Todo listo para ti.'])}`);
+    if (Motor.recibir) Motor.recibir(LLEGA); else prender(LLEGA); tocado = 0;
+    DESDE_PUERTA.forEach((l, n) => setTimeout(() => l.forEach(i => f[i].classList.add('si', 'llega')), n * ya)); setTimeout(sigue, ya * 4 + 1500);
+  };
+  $('bMirar').onclick = sigue;
   if (!NOMBRE_YO && !Motor.despertar) {    // primera vez en un celular: pregunta cómo te llamas (queda solo en ese aparato)
-    $('fNombre').hidden = false; $('fNombre').onsubmit = e => { e.preventDefault(); NOMBRE_YO = $('suNombre').value.trim(); guardar('nombre', NOMBRE_YO); $('fNombre').hidden = true; pintaHora(); setTimeout(sigue, 1900); }; return;
+    $('fNombre').hidden = false; $('fNombre').onsubmit = e => { e.preventDefault(); NOMBRE_YO = $('suNombre').value.trim(); guardar('nombre', NOMBRE_YO); $('fNombre').hidden = true; pintaHora(); puerta(); }; return;
   }
-  if (QUIETO_PAGINA || hace < 20 * 60000) return sigue();
-  setTimeout(sigue, 2900); $('saludo').onclick = sigue;
+  if (hace < 20 * 60000) return sigue(); puerta();
 }
 setInterval(() => { if (!document.hidden) guardar('visto', Date.now()); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && D && Date.now() - guardado('visto', 0) > 20 * 60000) { document.body.classList.add('saluda'); pintaHora(); bienvenida(); } });
@@ -155,13 +173,22 @@ $('momento').onclick = () => { const k = $('momento').dataset.k; if (S.actual ==
 const TOMAS = { laguna: ['Laguna turquesa', 2890, 1080], isla: ['Isla con arrecife', 2888, 1080], arena: ['Banco de arena', 1575, 720], malibu: ['Malibú, California', 31699, 720], venice: ['Venice, California', 27052, 720], rosado: ['Mar al atardecer', 1568, 720], angeles: ['Los Ángeles de noche', 31695, 720] };
 const FOTO = { llamas: 20425, mar: 4119, rosado: 1568, cordillera: 30976, tropical: 2168, soltormenta: 26532, ipanema: 44499, alba: 6850, angeles: 27052, rayoverde: 6734, solrojo: 4477, primera: 1086, desierto: 50134,
   electrica: '4059', bosque: 50847, granizo: 28087, tbosque: 22728, bosquealba: 529, tormenta: 29354, volcan: 49570, huracan: 44981, escampa: 21576, cascada: 2213, nevazon: 3350, niebla: '28342', aurora: 4037, selva: '5039', fogata: 22730, luciernagas: 34742, lava: 4426,
-  bora: 2890, surf: 48525, arrecife: 44868, fondo: 35659, beachclub: 2888, marnoche: 1280, hielo: 4039, miami: 41160, estrellas: 46101, tokio: 4447, medianoche: 31695, ruta: '42037', galaxia: 30889, lluvia: 48004, eclipse: 46119 };
-const fotoDe = k => FOTO[(k || '').replace(/^ob_/, '')], urlFoto = id => `https://assets.mixkit.co/videos/${id}/${id}-thumb-360-${typeof id === 'string' ? 2 : 0}.jpg`;      // los que parten oscuros usan otro cuadro
+  bora: 2890, surf: 48525, arrecife: 44868, fondo: 35659, beachclub: 2888, marnoche: 1280, hielo: 4039, miami: 41160, estrellas: 46101, tokio: 4447, medianoche: 31695, ruta: '42037', galaxia: 30889, lluvia: 48004, eclipse: 46119,
+  whisky: 52407, orquidea: 17850, duelo: 4067, rosas: 38386, velas: 17426, amatista: 17853 };
+const FOTO_VIEJA = {};                     // las luces de antes toman prestada la foto que más se les parece en color
+const fotoDe = k => FOTO[(k || '').replace(/^ob_/, '')] || (D && D.fotos[k]) || FOTO_VIEJA[k], idFoto = f => Array.isArray(f) ? f[0] : +f;
+const urlFoto = f => `https://assets.mixkit.co/videos/${idFoto(f)}/${idFoto(f)}-thumb-360-${Array.isArray(f) ? f[1] : typeof f === 'string' ? 2 : 0}.jpg`;
+const huella = cs => { let x = 0, y = 0, v = 0; for (const c of cs) { const M = Math.max(...c), d = M - Math.min(...c) || 1e-6, h = (M === c[0] ? (c[1] - c[2]) / d + 6 : M === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4) * Math.PI / 3, w = d / (M || 1); x += Math.cos(h) * w; y += Math.sin(h) * w; v += w; } const n = cs.length || 1; return [x / n, y / n, v / n]; };
+const deCss = t => (String(t).match(/rgb\([^)]+\)/g) || []).map(x => x.match(/[\d.]+/g).map(Number));
+const ALBUMES = {}; function prestaFotos(ks, g) {
+  const ALBUM = ALBUMES[g] = ALBUMES[g] || (D.grupos.find(x => x[0] === g) || D.grupos.find(x => x[0] === 'Noche y ciudad'))[1].filter(k => fotoDe(k)).map(k => ({ k, f: fotoDe(k), h: huella(D.obras[k][1].map(deHex)), n: 0 }));
+  for (const k of ks) if (!fotoDe(k)) { const h = huella(deCss(D.efectos[k][4])), m = ALBUM.reduce((a, b) => { const q = Math.hypot(...b.h.map((v, j) => v - h[j])) + b.n * .16; return q < a[0] ? [q, b] : a; }, [9, ALBUM[0]])[1]; m.n++; FOTO_VIEJA[k] = m.f; }
+}      // los que parten oscuros usan otro cuadro
 const POR_HORA = { Amanecer: ['malibu', 'rosado'], 'Día': ['laguna', 'isla', 'arena'], Atardecer: ['venice', 'rosado'], Noche: ['angeles'] };
 const Fondo = {
   elegido: guardado('fondo', ''), lista: [], i: 0, cual: 0,
   pensar() {                               // si la luz prendida es un lugar, la pantalla te lleva ahí; si no, el cielo de la hora
-    const k = S.actual === 'mi_efecto' && INV ? INV.mov.replace(/^=/, '') : S.actual, id = !this.elegido && k && fotoDe(k), l = this.elegido && TOMAS[this.elegido] ? [this.elegido] : id ? [+id] : POR_HORA[parteDelDia()];
+    const k = S.actual === 'mi_efecto' && INV ? INV.mov.replace(/^=/, '') : S.actual, id = !this.elegido && k && fotoDe(k), l = this.elegido && TOMAS[this.elegido] ? [this.elegido] : id ? [idFoto(id)] : POR_HORA[parteDelDia()];
     if (l.join() === this.lista.join()) return; this.lista = l; this.i = 0; this.pone();
   },
   elegir(k) { this.elegido = k; guardar('fondo', k); this.pensar(); },
@@ -200,20 +227,20 @@ const DE_ANTES = {                         // las demás luces, cada una en la f
 };
 const memo = {}; function familia(g) {
   if (memo[g]) return memo[g]; const nuevas = (D.grupos.find(x => x[0] === g) || [, []])[1], ya = new Set(nuevas.map(k => D.efectos[k][0]));
-  return memo[g] = { nuevas, resto: DE_ANTES[g]().filter(k => { const n = D.efectos[k][0].split(' · ')[0]; return ya.has(n) ? false : ya.add(n); }) };
+  const resto = DE_ANTES[g]().filter(k => { const n = D.efectos[k][0].split(' · ')[0]; return ya.has(n) ? false : ya.add(n); }); return memo[g] = { nuevas, resto, todas: [...nuevas, ...resto] };
 }
 function pintaTab() {
   if (!D) return;
-  document.querySelectorAll('#tabs button').forEach(b => { if (Motor.nube && b.dataset.v === 'Música') b.textContent = 'Solas'; b.setAttribute('aria-selected', b.dataset.v === TAB); });
+  document.querySelectorAll('#tabs button').forEach(b => { if (Motor.nube && b.dataset.v === 'Música') b.textContent = 'Tele'; b.setAttribute('aria-selected', b.dataset.v === TAB); });
   let h = '';
   if (TAB === 'Ambientes') {
     const tuyas = MIAS.map((g, i) => tarjeta('mia:' + i, g.nombre, '', [0, 1, 2, 3, 4, 5].map(j => g.cols[j % g.cols.length]))).join('') + FAV.filter(k => D.efectos[k]).map(k => tarjeta(k, D.efectos[k][0].split(' · ')[0])).join('');
-    h = (tuyas ? `<h2>Tuyas</h2><div class="grilla" id="mias">${tuyas}</div>` : '') + Object.keys(DE_ANTES).map(g => {
-      const { nuevas, resto } = familia(g), n = ABRE[g] || (nuevas.length ? 0 : 8), falta = resto.length - n;
-      return `<h2>${g}</h2><div class="grilla">${nuevas.map((k, j) => deColeccion(k, !j, !j)).join('')}${resto.slice(0, n).map(k => tarjeta(k, D.efectos[k][0].split(' · ')[0])).join('')}</div>${falta > 0 ? `<button class="vermas" data-g="${g}">Mostrar más</button>` : ''}`;
-    }).join('');
+    h = `<div id="saltos">${Object.keys(DE_ANTES).map(g => `<button data-ir="${g}">${g}</button>`).join('')}</div>` + (tuyas ? `<h2>Tuyas</h2><div class="grilla" id="mias">${tuyas}</div>` : '') + Object.keys(DE_ANTES).map(g => {
+      const { nuevas, todas } = familia(g), n = ABRE[g] || 13, van = todas.slice(0, n), falta = todas.length - n; prestaFotos(van, g);
+      return `<h2 data-f="${g}">${g}</h2><div class="grilla">${van.map((k, j) => j < nuevas.length ? deColeccion(k, !j, !j) : tarjeta(k, D.efectos[k][0].split(' · ')[0], '', null, !j)).join('')}</div>${falta > 0 ? `<button class="vermas" data-g="${g}">Ver más</button>` : ''}`;
+    }).join('') + (Motor.nube && Object.keys(Motor.nube.vivas).length ? `<h2>Siguen con el celular cerrado</h2>${vivasFocos()}` : '');
   } else if (TAB === 'Música' && Motor.nube) {
-    h = hacerVivas();
+    h = hacerTele();
   } else if (TAB === 'Música') {
     h = `<div class="fila pulso"><span>Movimiento</span><div class="seg" id="pulso">${[[1, 'Apenas'], [2, 'Con ritmo'], [3, 'Fiesta']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === (+S.pulso || 1)}">${t}</button>`).join('')}</div></div><div class="grilla">${D.coleccion['Música'].map((k, j) => deColeccion(k, true, !j)).join('')}</div><p class="nada" id="oigo"></p>`;
   } else if (TAB === 'Mi día') {
@@ -223,15 +250,35 @@ function pintaTab() {
       <button class="lleno" id="bEst">${/^est_/.test(S.actual || '') ? 'Estudiando' : 'Prender para estudiar'}</button></div>
       <div class="grilla">${D.coleccion['Mi día'].filter(k => k !== 'md_foco').map(k => deColeccion(k, true)).join('')}</div>` + (Motor.despertar ? `<div class="fila alarma"><div><b>Despertarme con luz</b><small>Parte 10 minutos antes. Necesita el Mac prendido.</small></div><input type="time" id="hDesp" aria-label="Hora de despertar" value="${d || '07:30'}"><button id="bDesp" role="switch" aria-checked="${!!d}" aria-label="Despertarme con luz"></button></div>` : '');
   } else h = hacerGusto();
-  $('panel').innerHTML = h; $('panel').querySelectorAll('.esc').forEach(x => { MIRA.observe(x); colorea(x); }); pintaOigo(); if (TAB === 'A mi gusto') armarGusto();
+  $('panel').innerHTML = h; $('panel').querySelectorAll('.esc[data-k]').forEach(x => { MIRA.observe(x); colorea(x); }); pintaOigo(); if (TAB === 'A mi gusto') armarGusto();
 }
 // Las animaciones que traen los focos por dentro (Govee). Vienen en inglés: las que conozco van en español.
 const EN_ES = { sunrise: 'Amanecer', sunset: 'Atardecer', 'sunset glow': 'Cielo de atardecer', forest: 'Bosque', aurora: 'Aurora', thunderstorm: 'Tormenta eléctrica', lightning: 'Relámpagos', 'lightning a': 'Relámpagos', storm: 'Tormenta', rain: 'Lluvia', raining: 'Lluvia', snow: 'Nieve', snowing: 'Nevando', snowflake: 'Copos de nieve', hail: 'Granizo', ocean: 'Océano', sea: 'Mar', wave: 'Olas', waves: 'Olas', lake: 'Lago', river: 'Río', waterfall: 'Cascada', beach: 'Playa', desert: 'Desierto', volcano: 'Volcán', fire: 'Fuego', flame: 'Llama', bonfire: 'Fogata', campfire: 'Fogata', fireplace: 'Chimenea', candlelight: 'Luz de vela', candle: 'Vela', moonlight: 'Luz de luna', 'starry sky': 'Cielo estrellado', stars: 'Estrellas', meteor: 'Meteoro', 'meteor shower': 'Lluvia de estrellas', galaxy: 'Galaxia', universe: 'Universo', rainbow: 'Arcoíris', spring: 'Primavera', summer: 'Verano', fall: 'Otoño', autumn: 'Otoño', winter: 'Invierno', 'cherry blossoms': 'Cerezos', 'cherry blossom festival': 'Cerezos', firefly: 'Luciérnagas', fireflies: 'Luciérnagas', romantic: 'Romántica', romance: 'Romántica', dating: 'Cita', movie: 'Película', reading: 'Leer', study: 'Estudiar', studying: 'Estudiar', work: 'Trabajar', night: 'Noche', 'night light': 'Luz de noche', sleep: 'Dormir', asleep: 'Dormir', morning: 'Mañana', afternoon: 'Tarde', party: 'Fiesta', breathe: 'Respirar', breath: 'Respirar', cheerful: 'Alegre', quiet: 'Tranquila', sweet: 'Dulce', dreamland: 'Sueño', dream: 'Sueño', warm: 'Cálida', healing: 'Relajo', profound: 'Profunda', energetic: 'Con energía', leisure: 'Descanso', meditation: 'Meditar', gobi: 'Desierto', gameplay: 'Jugar', game: 'Jugar', gradient: 'Degradado', christmas: 'Navidad', halloween: 'Halloween', cloudy: 'Nublado', sunny: 'Soleado', sky: 'Cielo', 'ghost town': 'Pueblo fantasma', neon: 'Neón', city: 'Ciudad', grassland: 'Pradera', flower: 'Flores', tide: 'Marea', siren: 'Sirena', twinkle: 'Titilar', crossing: 'Cruce', illumination: 'Iluminar' };
 const enEspanol = n => EN_ES[n.toLowerCase().trim()] || n, FUERTES = /aurora|sunset|sunrise|forest|thunder|lightn|storm|rain|snow|ocean|sea|wave|beach|fire|flame|candle|star|meteor/i;
 const ordenVivas = o => Object.keys(o).sort((a, b) => FUERTES.test(b) - FUERTES.test(a));
-function hacerVivas() {
-  const t = ordenVivas(Motor.nube.teleVivas), tele = t.length ? `<h2>La tira de la tele</h2><p class="nada">Elige una y la tira hace eso mientras los focos siguen con lo suyo.</p><div class="fondos vivas"><button data-tele="" aria-pressed="${!S.tele}">Junto con los focos</button>${t.map(n => `<button data-tele="${esc(n)}" aria-pressed="${S.tele === n}">${esc(enEspanol(n))}</button>`).join('')}</div>` : '';
-  return tele + (t.length ? '<h2>Los focos</h2>' : '') + vivasFocos();
+// ======================= La tele: la tira de atrás, con sus propios efectos =======================
+let BARRA = { paso: 0, marca: new Set() };
+const ficha = (k, nom, txt, foto, si, grande) => `<button class="esc lugar${si ? ' on' : ''}${grande ? ' grande' : ''}" data-tele="${esc(k)}" aria-pressed="${si}"><img src="${urlFoto(foto)}" alt="" loading="lazy"><i></i><b>${esc(nom)}</b>${txt ? `<small>${esc(txt)}</small>` : ''}</button>`;
+function hacerTele() {
+  const N = Motor.nube, f = N.tele, sigue = S.actual && fotoDe(S.actual) || 1568, propias = Object.keys(N.teleVivas);
+  return `${f || !N.listo ? cajaBarras() : '<p class="nada">No encontré la luz de la tele en tu cuenta de Govee.</p>'}<h2>Detrás de la tele</h2><div class="grilla">${ficha('', 'Junto con los focos', 'La tira sigue la luz que pongas en la pieza', sigue, !S.tele, true)}${Object.entries(TELES).map(([k, [n, d, foto]]) => ficha(k, n, d, foto, S.tele === k)).join('')}</div>` +
+    (N.barrasFuera && propias.length ? `<h2>Las que trae Govee</h2><div class="grilla">${ordenVivas(N.teleVivas).map(n => { const g = Object.entries(TELE_ES).find(([, re]) => re.test(n)); return ficha(n, enEspanol(n), '', fotoDe(g ? g[0] : 'ob_galaxia'), S.tele === n); }).join('')}</div>` : '');
+}
+function cajaBarras() {
+  const N = Motor.nube, f = N.tele, caja = (t, p, b) => `<div class="caja barras"><h2>${t}</h2><p>${p}</p>${b}</div>`;
+  if (BARRA.paso) return caja('¿De qué color ves las barras?', 'Marca todos los colores que aparezcan en las dos barras. La tira de atrás no importa.', `<div class="fondos">${N.prueba.map((g, j) => `<button data-bc="${j}" aria-pressed="${BARRA.marca.has(j)}"><i style="background:#${COLOR_PRUEBA[j][0]}"></i>${COLOR_PRUEBA[j][1]}</button>`).join('')}</div><div class="pares"><button data-b="fin">Cancelar</button><button class="lleno" data-b="sigue">${BARRA.marca.size ? 'Seguir' : 'Están apagadas'}</button></div>`);
+  if (N.barrasFuera) return caja('Las 2 barras', 'Dijiste que las desenchufaste, así que toda la luz queda detrás de la tele.', '<button class="pastilla" data-b="volver">Las volví a enchufar</button>');
+  if (f && !f.tramos) return caja('Las 2 barras', 'Govee no deja manejar tu tira por partes. Para que las barras no prendan, desenchúfalas de la cajita de la tele.', '<button class="pastilla" data-b="fuera">Ya las desenchufé</button>');
+  if (N.barras) return caja('Las 2 barras quedan apagadas', 'Todos los efectos se ven solo detrás de la tele.', '<button class="pastilla" data-b="buscar">Buscarlas de nuevo</button>');
+  return caja('Deja las 2 barras apagadas', 'Comparten la cajita con la tira, así que tengo que saber cuáles son. Las pinto de colores y tú me dices cuál ves. Es una sola vez.', `<div class="pares"><button class="lleno" data-b="buscar"${f ? '' : ' disabled'}>Buscar las barras</button><button data-b="fuera">Las desenchufé</button></div>`);
+}
+async function barras(que) {
+  const N = Motor.nube;
+  if (que === 'buscar') { BARRA = { paso: 1, marca: new Set() }; const p = N.probarBarras(null); pintaTab(); await p; }
+  else if (que === 'sigue') { const l = [...BARRA.marca].flatMap(j => N.prueba[j]), listo = !l.length || N.prueba.every(g => g.length < 2); BARRA.marca = new Set(); if (listo) { BARRA.paso = 0; N.guardarBarras(l); } else N.probarBarras(l); }
+  else if (que === 'fin') { BARRA.paso = 0; N.guardarBarras(); }
+  else N.sinBarras(que === 'fuera');
+  pintaTab();
 }
 function vivasFocos() {
   const l = Object.keys(Motor.nube.vivas).sort((a, b) => FUERTES.test(b) - FUERTES.test(a)); if (!l.length) return `<p class="nada">${Motor.nube.listo ? 'Govee no mostró animaciones para estos focos.' : 'Conecta tus luces y aquí aparecen las animaciones que traen tus focos.'}</p>`;
@@ -248,13 +295,15 @@ function colorea(x) {                      // cada tarjeta es la pieza en chico:
 }
 setInterval(() => { if (document.hidden || !D || !PREV) return; for (const x of SE_VEN) x.isConnected ? colorea(x) : (SE_VEN.delete(x), MIRA.unobserve(x)); }, QUIETO_PAGINA ? 4000 : 320);
 $('panel').addEventListener('click', e => {
-  const c = e.target.closest('.esc'), p = e.target.closest('#pulso button');
+  const c = e.target.closest('.esc[data-k]'), p = e.target.closest('#pulso button');
   if (c) { if (c.dataset.k.startsWith('mia:')) return usar(MIAS[+c.dataset.k.slice(4)]); return prender(c.dataset.k); }
   if (p) { S.pulso = +p.dataset.v; Motor.pulso(S.pulso); return pintaTab(); }
+  const ir = e.target.closest('[data-ir]'); if (ir) return [...document.querySelectorAll('#panel h2[data-f]')].find(x => x.dataset.f === ir.dataset.ir).scrollIntoView({ behavior: QUIETO_PAGINA ? 'auto' : 'smooth' });
+  const bc = e.target.closest('[data-bc]'), bb = e.target.closest('[data-b]'); if (bc) { const j = +bc.dataset.bc; BARRA.marca.has(j) ? BARRA.marca.delete(j) : BARRA.marca.add(j); return pintaTab(); } if (bb) return barras(bb.dataset.b);
   const vt = e.target.closest('[data-tele]'); if (vt) return Motor.nube.animarTele(vt.dataset.tele);
   const vv = e.target.closest('[data-viva]'); if (vv) return Motor.nube.animar(vv.dataset.viva);
   const v = e.target.closest('.vermas'), s = e.target.closest('#estudio [data-e] button');
-  if (v) { const g = v.dataset.g, y = scrollY; ABRE[g] = (ABRE[g] || (familia(g).nuevas.length ? 0 : 8)) + 16; pintaTab(); scrollTo(0, y); return; }
+  if (v) { const g = v.dataset.g, y = scrollY; ABRE[g] = (ABRE[g] || 13) + 24; pintaTab(); scrollTo(0, y); return; }
   if (s) { EST[s.parentNode.dataset.e === 'luz' ? 0 : 1] = s.dataset.v; s.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === s)); return estudiar(); }
   if (e.target.closest('#bEst')) return estudiar();
   if (e.target.closest('#bDesp')) { const no = $('bDesp').getAttribute('aria-checked') === 'true'; S.agenda = { despertar: no ? null : $('hDesp').value }; Motor.despertar(S.agenda.despertar); $('bDesp').setAttribute('aria-checked', !no); }
@@ -282,11 +331,11 @@ function buscaEscena(txt) {
   return mejor[1];
 }
 function pedir(txt) {
-  const zp = plano(txt), zm = /\b(solo|solamente|nomas)\b/.test(zp) && zp.match(/\b(fondo|medio|centro|puerta|izquierda|derecha|tele)\b/), zt = /\btod[oa]s l[oa]s (focos|luces|ampolletas)\b/.test(zp);
-  if (zm || zt) {                          // "bosque solo al fondo", "todos los focos"
-    const z = zm && zm[1]; ponFocos(zt ? '1111111' : z === 'tele' ? '0000001' : deZona(z === 'medio' || z === 'centro' ? 'Al medio' : z[0].toUpperCase() + z.slice(1)) + '0');
-    txt = zp.replace(/\b(solo|solamente|nomas|fondo|medio|centro|puerta|izquierda|derecha|tele|tod[oa]s|focos?|luz|luces|ampolletas?|prende|prender|deja|pon|en|el|la|las|los|al|a|de|del|lado|y|con)\b/g, ' ').trim();
-    if (!txt) { $('respuesta').textContent = zt ? 'Listo: todos los focos.' : `Listo: solo ${z === 'izquierda' || z === 'derecha' ? 'a la ' + z : z === 'puerta' || z === 'tele' ? 'la ' + z : 'el ' + z}.`; return S.actual || prender('est_poca_blanco'); }
+  const zp = plano(txt), zm = /\b(solo|solamente|nomas)\b/.test(zp) && zp.match(/\b(cama|ventana|closet|puerta|tele)\b/), zt = /\btod[oa]s l[oa]s (focos|luces|ampolletas)\b/.test(zp);
+  if (zm || zt) {                          // "bosque solo en la cama", "todos los focos"
+    const z = zm && zm[1]; ponFocos(zt ? '1111111' : z === 'tele' ? '0000001' : deZona(z === 'closet' ? 'Clóset' : z[0].toUpperCase() + z.slice(1)) + '0');
+    txt = zp.replace(/\b(solo|solamente|nomas|cama|ventana|closet|puerta|tele|tod[oa]s|focos?|luz|luces|ampolletas?|prende|prender|deja|pon|en|el|la|las|los|al|a|de|del|lado|y|con)\b/g, ' ').trim();
+    if (!txt) { $('respuesta').textContent = zt ? 'Listo: todos los focos.' : `Listo: solo ${z === 'closet' ? 'el clóset' : 'la ' + z}.`; return S.actual || prender('est_poca_blanco'); }
   }
   if (/estudi|tarea|concentr/.test(plano(txt))) { const t = plano(txt), c = ['azul', 'verde', 'violeta', 'ambar', 'rosado', 'blanco'].find(x => t.includes(x)) || (/morad/.test(t) ? 'violeta' : EST[1]); EST = [/poca|baja|suave|tenue|poquita/.test(t) ? 'poca' : /harta|alta|fuerte|mucha|full/.test(t) ? 'harta' : 'media', c]; estudiar(); $('respuesta').textContent = 'Listo: ' + D.efectos['est_' + EST.join('_')][3].toLowerCase() + '.'; return TAB === 'Mi día' && pintaTab(); }
   const t = plano(txt).trim(), dice = x => { $('respuesta').textContent = x; }, dos = (t.match(/\b(\d{1,3})\s*(%|por ?ciento)/) || [])[1]; if (!t) return;
@@ -331,47 +380,66 @@ function onEstado(n) {
   if (Date.now() - tocado < 1500) { n.brillo = S.brillo; n.velocidad = S.velocidad; }
   const antes = onEstado.k, antesNom = onEstado.nom; if (n.focos && Date.now() - tFocos < 2500) n = { ...n, focos: S.focos }; S = { ...S, ...n }; onEstado.k = S.actual;
   if (n.nombre && !NOMBRE_YO && guardado('nombre', null) === null) { NOMBRE_YO = n.nombre; guardar('nombre', NOMBRE_YO); pintaHora(); }
-  const e = S.actual && D.efectos[S.actual], nom = !e ? (S.viva ? enEspanol(S.viva) : 'Todo apagado') : S.actual === 'mi_efecto' ? (INV ? INV.nombre : 'Tu escena') : S.actual === 'pintar' ? 'Tus colores' : e[0].split(' · ')[0];
+  const e = S.actual && D.efectos[S.actual], nom = !e ? (S.vivaK ? D.efectos[S.vivaK][0] : S.viva ? enEspanol(S.viva) : S.teleSola && TELES[S.tele] ? 'Tele: ' + TELES[S.tele][0] : 'Todo apagado') : S.actual === 'mi_efecto' ? (INV ? INV.nombre : 'Tu escena') : S.actual === 'pintar' ? 'Tus colores' : e[0].split(' · ')[0];
   if (S.actual && S.actual !== 'pintar' && S.actual !== 'mi_efecto') { ULTIMA = S.actual; guardar('ultima', ULTIMA); }
   $('ahora').textContent = nom; onEstado.nom = nom;
   $('sub').textContent = S.temp > 0 ? `Se apaga en ${Math.ceil(S.temp / 60)} min` : S.auto ? `Cambia sola cada ${S.auto.cada} min` : !e ? (S.viva ? 'Se mueve sola' : 'Toca una escena para partir') : S.actual === 'cielo' ? nombreCielo() : S.actual === 'mi_efecto' ? 'Creada por ti' : e[3].split(/[.;]/)[0];
-  if (antes !== S.actual || antesNom !== nom) { document.querySelectorAll('#panel .esc').forEach(x => { const k = x.dataset.k, si = k.startsWith('mia:') ? S.actual === 'mi_efecto' && INV && (MIAS[+k.slice(4)] || {}).nombre === INV.nombre : k === S.actual; x.classList.toggle('on', si); x.setAttribute('aria-pressed', si); }); pintaHora(); Fondo.pensar(); const be = $('bEst'); if (be) be.textContent = /^est_/.test(S.actual || '') ? 'Estudiando' : 'Prender para estudiar'; }
+  if (antes !== S.actual || antesNom !== nom) { document.querySelectorAll('#panel .esc[data-k]').forEach(x => { const k = x.dataset.k, si = k.startsWith('mia:') ? S.actual === 'mi_efecto' && INV && (MIAS[+k.slice(4)] || {}).nombre === INV.nombre : k === S.actual; x.classList.toggle('on', si); x.setAttribute('aria-pressed', si); }); pintaHora(); Fondo.pensar(); const be = $('bEst'); if (be) be.textContent = /^est_/.test(S.actual || '') ? 'Estudiando' : 'Prender para estudiar'; }
   $('cielo').setAttribute('aria-pressed', S.actual === 'cielo');
-  const prendido = !!(S.actual || S.viva); document.querySelectorAll('[data-viva]').forEach(b => b.setAttribute('aria-pressed', b.dataset.viva === S.viva)); document.querySelectorAll('[data-tele]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tele === (S.tele || '')));
+  const prendido = !!(S.actual || S.viva || S.teleSola); document.querySelectorAll('[data-viva]').forEach(b => b.setAttribute('aria-pressed', b.dataset.viva === S.viva)); document.querySelectorAll('[data-tele]').forEach(b => { const si = b.dataset.tele === (S.tele || ''); b.setAttribute('aria-pressed', si); b.classList.toggle('on', si); });
   $('energia').setAttribute('aria-pressed', prendido); $('energia').setAttribute('aria-label', prendido ? 'Apagar todo' : 'Prender');
   const ed = e && e[2] !== 'Creado por ti' && S.actual !== 'cielo' && S.actual !== 'pintar' && e[2] !== 'Mi día', mia = S.actual === 'mi_efecto' && INV; $('fav').hidden = !ed && !mia; $('fav').setAttribute('aria-pressed', mia ? MIAS.some(x => x.nombre === INV.nombre) : FAV.includes(S.actual));
   pintaFocosOn();
-  const l = +S.luz || 0; $('bLuz').setAttribute('aria-pressed', l > 0); $('bLuz').textContent = ['Más luz', 'Más luz 1', 'Más luz 2'][l];
+  pintaVel();
   if (antes !== S.actual && TAB === 'Música' && $('pulso') && n.pulso) $('pulso').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === S.pulso)); pintaOigo();
   pintaBrillo(); if (HOJA === 'ajustes' && Date.now() - tocado > 1500 && antes !== S.actual) hojaAjustes();
 }
 function pintaBrillo() { const b = $('brillo'); if (+b.value !== S.brillo) b.value = S.brillo; b.style.setProperty('--p', S.brillo + '%'); $('vb').textContent = S.brillo + ' %'; }
 $('brillo').oninput = () => { tocado = Date.now(); S.brillo = +$('brillo').value; pintaBrillo(); Motor.ajustar('brillo', S.brillo); };
-$('energia').onclick = () => S.actual || S.viva ? apagar() : prender(D.efectos[ULTIMA] ? ULTIMA : 'cielo');
+$('energia').onclick = () => S.actual || S.viva || S.teleSola ? apagar() : prender(D.efectos[ULTIMA] ? ULTIMA : 'cielo');
 // ======================= Qué focos se prenden: vale para cualquier luz, hasta que lo cambies =======================
-const MAPA = [2, 3, 1, 4, 0, 5], ZONAS = { 'Los seis': [0, 1, 2, 3, 4, 5], Fondo: [2, 3], 'Al medio': [1, 4], Puerta: [0, 5], Izquierda: [0, 1, 2], Derecha: [3, 4, 5] };
+const ZONAS = { 'Los seis': [0, 1, 2, 3, 4, 5], Cama: [2, 3], Ventana: [0, 1], 'Lado tele': [0, 5], Puerta: [4], Clóset: [5], 'Puerta y clóset': [4, 5] };
 const focosOn = () => S.focos || '1111111', deZona = z => [0, 1, 2, 3, 4, 5].map(i => +ZONAS[z].includes(i)).join('');
 function ponFocos(x) { if (!x.includes('1')) return; S.focos = x; tFocos = Date.now(); Motor.focos(x); pintaFocosOn(); }
 let tFocos = 0;
 function pintaFocosOn() {
   const x = focosOn(), n = [...x.slice(0, 6)].filter(v => v === '1').length;
-  $('mini').querySelectorAll('i').forEach((e, j) => e.classList.toggle('on', x[MAPA[j]] === '1')); $('cuantos').textContent = n === 6 ? 'Focos' : n === 1 ? '1 foco' : n ? n + ' focos' : 'Tele'; $('bFocos').classList.toggle('on', n < 6);
+  $('mini').querySelectorAll('i').forEach((e, j) => e.classList.toggle('on', x[j] === '1')); $('cuantos').textContent = n === 6 ? 'Focos' : n === 1 ? '1 foco' : n ? n + ' focos' : 'Tele'; $('bFocos').classList.toggle('on', n < 6);
   if (HOJA !== 'focos') return;
   document.querySelectorAll('#hCuerpo .plano button').forEach(b => b.setAttribute('aria-pressed', x[+b.dataset.o] === '1'));
   document.querySelectorAll('#hCuerpo [data-z]').forEach(b => b.setAttribute('aria-pressed', deZona(b.dataset.z) === x.slice(0, 6))); $('fTele').setAttribute('aria-checked', x[6] === '1');
 }
 $('bFocos').onclick = () => {
-  abrir('focos', 'Qué focos prender', `<p>Toca un foco para prenderlo o apagarlo. Sirve con cualquier luz que pongas.</p><div class="plano"><span>Fondo</span>${MAPA.map(i => `<button data-o="${i}" aria-label="${LUGARES[i]}"><i></i></button>`).join('')}<span>Puerta</span></div>
-    <div class="fondos zonas">${Object.keys(ZONAS).map(z => `<button data-z="${z}">${z}</button>`).join('')}</div><div class="fila alarma"><b>Luz de la tele</b><button id="fTele" role="switch" aria-label="Luz de la tele"></button></div><p class="nada" id="fDice" role="status"></p>`);
+  abrir('focos', 'Qué focos prender', `<p>Toca un foco para prenderlo o apagarlo. Sirve con cualquier luz que pongas.</p>${planoHTML('o')}
+    <div class="fondos zonas">${Object.keys(ZONAS).map(z => `<button data-z="${z}">${z}</button>`).join('')}</div><div class="fila alarma"><b>Luz de la tele</b><button id="fTele" role="switch" aria-label="Luz de la tele"></button></div><p class="nada" id="fDice" role="status"></p>
+    <h3>Luz blanca extra</h3><div class="seg" id="fLuz">${[[0, 'Solo color'], [1, '3 y 4'], [2, '2, 3, 4 y 5']].map(([v, t]) => `<button data-luz="${v}" aria-pressed="${v === (+S.luz || 0)}">${t}</button>`).join('')}</div>${Motor.nube && Motor.nube.listo ? '<button class="vermas" id="fCalza">¿Se prende otro foco? Calzarlos con el dibujo</button>' : ''}`);
   $('hCuerpo').onclick = e => {
-    const b = e.target.closest('button'); if (!b) return; const x = [...focosOn()]; let y;
+    const b = e.target.closest('button'); if (!b) return; if (b.id === 'fCalza') return calzar(); if (b.dataset.luz) { S.luz = +b.dataset.luz; Motor.luz(S.luz); return $('fLuz').querySelectorAll('button').forEach(q => q.setAttribute('aria-pressed', q === b)); } const x = [...focosOn()]; let y;
     if (b.dataset.o) { x[b.dataset.o] = x[b.dataset.o] === '1' ? '0' : '1'; y = x.join(''); } else if (b.dataset.z) y = deZona(b.dataset.z) + (b.dataset.z === 'Los seis' ? 1 : 0); else if (b.id === 'fTele') { x[6] = x[6] === '1' ? '0' : '1'; y = x.join(''); } else return;
     $('fDice').textContent = y.includes('1') ? '' : 'Deja al menos uno. Para apagar todo, usa el botón de apagar.'; ponFocos(y);
   };
   const pinta = () => { if (HOJA !== 'focos') return; const v = Motor.vivo(); document.querySelectorAll('#hCuerpo .plano button').forEach(b => { const i = +b.dataset.o, c = v && [0, 1, 2].map(j => v[i * 3 + j]), m = c && Math.max(...c); b.style.setProperty('--l', focosOn()[i] !== '1' ? '#2b3237' : m > 8 ? `rgb(${c.map(q => Math.round(255 * Math.pow(q / 255, .55)))})` : '#ffe2bd'); }); setTimeout(pinta, 120); };
   pintaFocosOn(); pinta();
 };
-$('bLuz').onclick = () => { S.luz = ((+S.luz || 0) + 1) % 3; Motor.luz(S.luz); onEstado({}); };
+// ======================= La velocidad, siempre a mano =======================
+const VELS = [[0, 'Quieto'], [45, 'Lento'], [100, 'Normal'], [180, 'Rápido'], [300, 'Full']];
+const velHoy = () => S.quieto ? 0 : VELS.slice(1).reduce((a, b) => Math.abs(b[0] - S.velocidad) < Math.abs(a[0] - S.velocidad) ? b : a)[0];
+function pintaVel() {
+  const e = S.actual && D.efectos[S.actual], va = !!(S.vivaK || S.teleSola || (e && !e[9] && !['pintar', 'cielo'].includes(S.actual) && !/^est_/.test(S.actual))), v = velHoy();
+  $('bVel').hidden = !va; if (!va) { $('velos').hidden = true; $('bVel').setAttribute('aria-expanded', false); } $('cualVel').textContent = VELS.find(x => x[0] === v)[1]; $('velos').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === v));
+}
+$('velos').innerHTML = VELS.map(([v, t]) => `<button data-v="${v}">${t}</button>`).join('');
+$('bVel').onclick = () => { const x = $('velos').hidden; $('velos').hidden = !x; $('bVel').setAttribute('aria-expanded', x); };
+$('velos').onclick = e => { const b = e.target.closest('button'); if (!b) return; const v = +b.dataset.v; tocado = Date.now(); if (!v) { S.quieto = true; Motor.quieto(true); } else { if (S.quieto) Motor.quieto(false); S.quieto = false; S.velocidad = v; Motor.ajustar('velocidad', v); } pintaVel(); };
+async function calzar() {                  // prende uno por uno y tú tocas en el dibujo cuál fue
+  const N = Motor.nube, l = N.focos.filter(f => f.i < 6), puesto = {}; abrir('calzar', 'Calzar los focos', `<p id="cDice" role="status"></p>${planoHTML('c')}`); Motor.parar();
+  for (const [n, f] of l.entries()) {
+    if (HOJA !== 'calzar') return; $('cDice').textContent = 'Prendiendo un foco…'; await N.solo(f); if (HOJA !== 'calzar') return;
+    $('cDice').textContent = `Foco ${n + 1} de ${l.length}. Mira el techo y toca en el dibujo el que está azul.`;
+    const i = await new Promise(si => { $('hCuerpo').onclick = e => { const b = e.target.closest('[data-c]'); if (b && !b.disabled) si(+b.dataset.c); }; }), b = document.querySelector(`#hCuerpo [data-c="${i}"]`); puesto[f.id] = i; b.disabled = true; b.setAttribute('aria-pressed', true); b.style.setProperty('--l', '#2f6bff');
+  }
+  guardar('lugares', puesto); $('cDice').textContent = 'Listo. Ahora el dibujo y el techo son lo mismo.'; N.conectar();
+}
 $('fav').onclick = () => { const k = S.actual; if (k === 'mi_efecto') { const g = INV; MIAS = MIAS.some(x => x.nombre === g.nombre) ? MIAS.filter(x => x.nombre !== g.nombre) : [g, ...MIAS].slice(0, 60); guardar('inventos', MIAS); onEstado({}); return pintaTab(); } FAV = FAV.includes(k) ? FAV.filter(x => x !== k) : [k, ...FAV]; guardar('fav', FAV); onEstado({}); pintaTab(); };
 
 // ======================= Las hojas que suben desde abajo =======================
@@ -384,22 +452,21 @@ $('hListo').onclick = cerrar; $('hoja').onclick = e => { if (e.target.id === 'ho
 const TINTAS = ['ff0000', 'ff3c00', 'ff7800', 'ffaa00', 'ffe000', '9dff00', '00ff3c', '00ffa0', '00e6ff', '0096ff', '0028ff', '5a00ff', '9600ff', 'd200ff', 'ff00b4', 'ff0064'], BLANCAS = [['ff9357', 'Vela'], ['ffc489', 'Cálida'], ['ffd1a3', 'Suave'], ['ffece0', 'De día']];
 const NOMBRE = ['Rojo', 'Bermellón', 'Naranjo', 'Ámbar', 'Amarillo', 'Lima', 'Verde', 'Menta', 'Celeste', 'Azul cielo', 'Azul', 'Añil', 'Violeta', 'Púrpura', 'Fucsia', 'Frambuesa'];
 function hojaAjustes() {
-  const e = S.actual && D.efectos[S.actual], vel = e && !e[9] && !['pintar', 'cielo'].includes(S.actual), seg = (d, v, l) => `<div class="seg" data-d="${d}">${l.map(([x, t]) => `<button data-v="${x}" aria-pressed="${String(x) === String(v)}">${t}</button>`).join('')}</div>`;
-  abrir('ajustes', 'Ajustes', (vel ? `<h3>Velocidad del efecto</h3>${seg('vel', S.quieto ? 0 : S.velocidad, [[0, 'Quieto'], [40, 'Muy lento'], [70, 'Lento'], [100, 'Normal'], [180, 'Rápido']])}` : '') +
-    `<h3>Luz blanca extra</h3><p>El blanco es lo que más alumbra. Pone focos en blanco y deja el color en los demás.</p>${seg('luz', +S.luz || 0, [[0, 'Solo color'], [1, '2 focos'], [2, '4 focos']])}` +
+  const seg = (d, v, l) => `<div class="seg" data-d="${d}">${l.map(([x, t]) => `<button data-v="${x}" aria-pressed="${String(x) === String(v)}">${t}</button>`).join('')}</div>`;
+  abrir('ajustes', 'Ajustes', `<h3>Luz blanca extra</h3><p>El blanco es lo que más alumbra. Pone focos en blanco y deja el color en los demás.</p>${seg('luz', +S.luz || 0, [[0, 'Solo color'], [1, '2 focos'], [2, '4 focos']])}` +
     `<h3>Apagar sola</h3>${seg('temp', S.temp > 0 ? 'x' : 0, [[0, 'Nunca'], [15, '15 min'], [30, '30 min'], [60, '1 hora'], [120, '2 horas']])}` +
     `<h3>Cambiar de escena sola</h3>${seg('auto', S.auto ? S.auto.cada : 0, [[0, 'No'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [30, '30 min']])}` +
     `<h3>Que me salude por mi nombre</h3><div class="campo"><input id="yo" type="text" maxlength="20" autocomplete="off" aria-label="Tu nombre" value="${esc(NOMBRE_YO)}"></div><h3>Voz en los saludos</h3>${seg('voz', guardado('voz', true) ? 1 : 0, [[1, 'Con voz'], [0, 'Solo en pantalla']])}` +
     `<h3>Fondo de la pantalla</h3><div class="fondos">${[['', 'Sigue a la luz'], ...Object.entries(TOMAS).map(([k, v]) => [k, v[0]])].map(([k, t]) => `<button data-f="${k}" aria-pressed="${k === Fondo.elegido}">${t}</button>`).join('')}</div>` +
+    (Motor.nube && Motor.nube.si ? '<h3>Conexión</h3><div class="fondos"><button id="aRevisar">Revisar focos</button><button id="aLlave">Cambiar llave</button></div>' : '') +
     (Motor.celular ? `<h3>Usarlas desde el iPhone</h3><p>El Mac suelta las luces y el iPhone se puede conectar. Si prendes una aquí, vuelven al Mac.</p>${seg('cel', S.celular ? 1 : 0, [[1, 'Soltar las luces']])}` : '') +
     (Motor.oreja ? `<h3>Micrófono para la música</h3>${seg('mic', S.oreja, [['mac', 'Mac'], ['iphone', 'iPhone']])}` : ''));
   $('yo').oninput = () => { NOMBRE_YO = $('yo').value.trim(); guardar('nombre', NOMBRE_YO); pintaHora(); };
   $('hCuerpo').onclick = ev => {
-    const b = ev.target.closest('button'); if (!b) return; if (b.dataset.f !== undefined) Fondo.elegir(b.dataset.f);
+    const b = ev.target.closest('button'); if (!b) return; if (b.id === 'aRevisar' || b.id === 'aLlave') { cerrar(); scrollTo(0, 0); return b.id === 'aLlave' ? Motor.nube.otraLlave() : Motor.nube.examen(); } if (b.dataset.f !== undefined) Fondo.elegir(b.dataset.f);
     else {
       const d = b.parentElement.dataset.d, v = b.dataset.v;
-      if (d === 'vel') { tocado = Date.now(); if (v === '0') { S.quieto = true; Motor.quieto(true); } else { if (S.quieto) Motor.quieto(false); S.quieto = false; S.velocidad = +v; Motor.ajustar('velocidad', +v); } }
-      else if (d === 'luz') { S.luz = +v; Motor.luz(+v); } else if (d === 'temp') { S.temp = +v * 60; Motor.temporizador(+v); } else if (d === 'voz') { guardar('voz', v === '1'); if (v === '1') hablar(saludar()); } else if (d === 'cel') Motor.celular(); else if (d === 'mic') { S.oreja = v; Motor.oreja(v); }
+      if (d === 'luz') { S.luz = +v; Motor.luz(+v); } else if (d === 'temp') { S.temp = +v * 60; Motor.temporizador(+v); } else if (d === 'voz') { guardar('voz', v === '1'); if (v === '1') hablar(saludar()); } else if (d === 'cel') Motor.celular(); else if (d === 'mic') { S.oreja = v; Motor.oreja(v); }
       else if (d === 'auto') { S.auto = +v ? { tipo: 'nueva', cada: +v } : null; Motor.aleatorio(+v ? 'nueva' : null, +v); }
     }
     const y = $('hCuerpo').scrollTop; b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); $('hCuerpo').scrollTop = y;
@@ -413,7 +480,7 @@ let G = { c: Array(6).fill('ff7a1a'), f: Array(6).fill(1), sel: -1, mov: '', nom
 const aFoco = (h, f) => (BLANCAS.some(b => b[0] === h) ? deHex(h) : FOCO(h)).map(v => Math.round(v * f * f));
 const enPantalla = (h, f) => `rgb(${deHex(h).map(v => Math.round(28 + (v - 28) * (.25 + .75 * f)))})`;
 function hacerGusto() {
-  return `<div class="gusto"><div class="caja"><div class="fila"><h2>Tu pieza</h2><button class="pastilla" id="gTodas">Las seis</button></div><div class="plano"><span>Fondo</span>${[2, 3, 1, 4, 0, 5].map(i => `<button data-n="${i}" aria-label="${LUGARES[i]}"><i></i></button>`).join('')}<span>Puerta</span></div></div>
+  return `<div class="gusto"><div class="caja"><div class="fila"><h2>Tu pieza</h2><button class="pastilla" id="gTodas">Las seis</button></div>${planoHTML('n')}</div>
     <div class="caja"><div class="rueda" id="rueda" role="slider" tabindex="0" aria-label="Color" aria-valuemin="0" aria-valuemax="360" aria-valuenow="0"><i></i></div><div class="blancas">${BLANCAS.map(([c, t]) => `<button data-t="${c}"><i style="background:#${c}"></i>${t}</button>`).join('')}</div>
     <label class="cuanta">Cuánta luz<input type="range" id="gF" min="0" max="100"></label></div></div>
     <h2>Combinaciones</h2><div class="combos">${COMBOS.map((c, i) => `<button data-c="${i}" aria-label="Combinación ${i + 1}" style="background:linear-gradient(135deg,${c.map(x => '#' + x).join(',')})"></button>`).join('')}<label class="foto">Desde una foto<input id="foto" type="file" accept="image/*"></label></div><p class="nada" role="status">${G.dice}</p>

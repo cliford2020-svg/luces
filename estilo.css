@@ -122,3 +122,26 @@ form label{display:block;font-weight:600;font-size:16px;margin-bottom:10px}.camp
 @media(max-width:719px){#barra{display:flex;flex-wrap:wrap}#barra::after{content:"";order:2;flex:0 0 100%;height:0;margin-top:-10px}#punto{flex:none;width:36px;height:36px}#nombre{flex:1 1 90px;min-width:0}#nivel,#bFocos,#energia{order:3}#nivel{flex:1 1 120px}#energia{flex:none;width:52px}}
 .vivas{margin-top:14px}
 #informe{white-space:pre-wrap;font:inherit;line-height:1.5;margin:12px 0 0}
+
+/* v42: la pieza de verdad, la velocidad, la tele y la bienvenida */
+.plano{position:relative;display:block;width:min(100%,340px);aspect-ratio:1/.92;margin:6px auto 4px;padding:0;border-radius:26px;background:#0b1013a8}
+.riel{position:absolute;inset:0;width:100%;height:100%;stroke:none}.riel path{fill:none;stroke:#ffffff4d;stroke-width:5px;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}
+.plano button{position:absolute;width:52px;height:52px;margin:-26px 0 0 -26px;opacity:1}.plano button i{width:40px;height:40px;display:grid;place-items:center;font-style:normal;font-weight:700;font-size:16px;color:#fff;text-shadow:0 0 3px #000,0 1px 6px #000c;box-shadow:0 0 26px 3px var(--l)}
+.plano .m{position:absolute;font-size:12px;font-weight:500;color:#ffffffa8;text-align:center;pointer-events:none}.m.tele{left:31%;top:4%;width:22%;padding-bottom:3px;border-bottom:3px solid #ffffff66}.m.closet{left:62%;top:4%;width:30%;padding-bottom:3px;border-bottom:3px solid #ffffff2e}
+.m.ventana{left:1.5%;top:38%;writing-mode:vertical-rl;transform:rotate(180deg)}.m.cama{left:27%;top:40%;width:34%;height:34%;display:grid;place-items:center;border-radius:14px;background:#ffffff14}.m.puerta{right:4%;bottom:5%}
+#mini{position:relative;display:block;width:26px;height:24px}#mini i{position:absolute;width:6px;height:6px}#mini i:nth-child(1){left:0;top:1px}#mini i:nth-child(2){left:0;top:11px}#mini i:nth-child(3){left:3px;top:18px}#mini i:nth-child(4){left:13px;top:18px}#mini i:nth-child(5){left:20px;top:12px}#mini i:nth-child(6){left:20px;top:1px}
+#bVel{grid-area:l;display:flex;align-items:center;gap:7px;min-height:40px;padding:0 14px 0 11px;border-radius:20px;background:var(--vidrio2);font-weight:600}#bVel svg{width:21px;height:21px}#bVel[aria-expanded=true]{background:#fff;color:#111}
+#velos{grid-column:1/-1;order:2;flex:0 0 100%}#velos button{min-height:44px;font-size:15px}
+#saltos{display:flex;gap:8px;overflow-x:auto;margin:0 -18px 18px;padding:0 18px;scrollbar-width:none}#saltos::-webkit-scrollbar{display:none}#saltos button{flex:none;min-height:40px;padding:0 16px;border-radius:20px;background:var(--vidrio);font-weight:500}
+#panel h2[data-f]{scroll-margin-top:calc(env(safe-area-inset-top) + 16px)}.vermas{display:block;width:100%;min-height:50px;margin-top:12px;border-radius:25px;background:var(--vidrio);color:#fff;text-align:center;font-weight:600}
+.esc.lugar .x{display:none}.barras p{margin:6px 0 0;max-width:54ch;color:#ffffffc9;line-height:1.45}.barras .fondos,.barras>.pastilla{margin-top:16px}#panel .barras .pares{margin-top:16px}#panel .barras .fondos button{background:var(--vidrio2)}#panel .barras .fondos button[aria-pressed=true]{background:#fff}button:disabled{opacity:.45}
+#cDice{min-height:42px}
+#saludo{background:#05080a;grid-template-rows:1fr;transition:opacity 1.1s,background 2.6s}#saludo>div:not(#techo){position:relative;max-width:min(92vw,900px);margin-top:34vh}#saludo p{margin-top:12px;font-size:18px;color:#ffffffc9}
+#techo{position:absolute;left:50%;top:max(env(safe-area-inset-top),2vh);width:min(86vw,470px);height:min(48vh,400px);transform:translateX(-50%) perspective(620px) rotateX(-34deg);transform-origin:50% 0}
+#techo .riel path{stroke:#ffffff26;stroke-width:4px}#techo i{position:absolute;width:16px;height:16px;margin:-8px;border-radius:50%;background:#ffffff1f;transition:background .5s,box-shadow .9s}
+#techo i.si{background:#fff;box-shadow:0 0 14px 5px var(--l),0 0 70px 34px color-mix(in srgb,var(--l) 70%,#0000),0 46px 150px 90px color-mix(in srgb,var(--l) 34%,#0000)}
+.saluda:not(.entra) #techo i.si{animation:late 3.2s ease-in-out infinite alternate}@keyframes late{from{opacity:.62}}
+#entrar{display:flex;flex-direction:column;align-items:center;gap:6px;margin-top:30px}#bEntrar{min-width:190px;min-height:58px;border-radius:29px;background:#fff;color:#111;font-size:19px;font-weight:700;text-align:center}#bMirar{min-height:46px;padding:0 18px;color:#ffffffb8;font-weight:500;text-align:center}
+.entra #saludo{background:#05080a00}.entra #saludo p{opacity:0;transition:opacity .6s}
+@media(min-width:760px){.plano{width:min(100%,380px)}#barra{grid-template-areas:"p n f l o b e"}#velos{order:0;width:min(520px,100%);justify-self:end}}
+.entra #entrar{visibility:hidden}

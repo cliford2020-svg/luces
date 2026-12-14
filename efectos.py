@@ -9107,7 +9107,10 @@ CON_BLANCO |= {"cielo", "pintar"}             # los blancos salen con la luz bla
 #  luz en el espacio (cerca / centro / fondo, izquierda / derecha), con zonas fuertes y zonas hondas.
 #  La fuerza se piensa como la ve el ojo (0..1), no como la recibe la ampolleta, y el color y la fuerza van por separado.
 # ======================================================================
-LADO, HONDO = (-1, -1, -1, 1, 1, 1, 0), (0, 1, 2, 2, 1, 0, 2.2)          # foco -> lado, qué tan al fondo
+# La pieza de verdad, mirando la tele desde la cama: 1 al lado de la tele, 2 en la ventana, 3 y 4 sobre la cama, 5 en la puerta, 6 en el clóset.
+# El fondo (el horizonte, por donde se pone el sol) es la pared de la tele.  Cerca es la cabecera.
+LADO, HONDO = (-1, -1, -1, 1, 1, 1, 0), (2, 1, 0, 0, 1, 2, 2.2)          # foco -> lado, qué tan al fondo
+ESCRITORIO = (0, 1, 2, 2, 1, 0, 2.2)                                      # para estudiar manda el mueble de la tele: ahí va la luz blanca
 VUELTA = (0, 1, 2, 3, 4, 5, 2.5)                                          # foco -> puesto al dar la vuelta a la pieza
 TINTE = {n: tuple(int(h[j:j + 2], 16) for j in (0, 2, 4)) for n, h in (x.split(":") for x in """rojo:ff0800 brasa:ff2200 naranjo:ff4c00 ambar:ff7c00 oro:ffa000 miel:ff9238
 coral:ff2c1c rosa:ff0c4c fucsia:ff0084 magenta:f000c8 violeta:9000ff indigo:4400ff azul:0014ff cobalto:0048ff cielo:0090ff hielo:40b8ff celeste:00c8ff agua:00ffd0 turquesa:00ffa0
@@ -9326,7 +9329,7 @@ OBRAS = {
     "surf": ("Buena ola", ob_olas, "cobalto cielo agua luna", "Las olas entran desde el fondo y revientan cerca", "ola olas surf mar oceano pichilemu playa"),
     "ipanema": ("Atardecer en Ipanema", ob_horizonte, "oro naranjo rosa violeta", "El sol al fondo y el cielo violeta encima", "atardecer ipanema rio brasil ocaso sunset crepusculo janeiro"),
     "miami": ("Miami de noche", ob_neon, "fucsia celeste violeta rosa cobalto", "Letreros que se cambian de color de a poco", "miami neon ochenta ochentas letrero letreros retro"),
-    "whisky": ("Whisky", ob_hondo, "brasa ambar vino", "Ámbar y cobre, oscuro y elegante", "whisky bar elegante ambar cobre masculino hombre cuero habano"),
+    "whisky": ("Copa de vino", ob_hondo, "brasa ambar vino", "Ámbar y cobre, oscuro y elegante", "whisky bar elegante ambar cobre masculino hombre cuero habano"),
     "orquidea": ("Orquídea", ob_seda, "fucsia magenta violeta rosa", "Fucsia y violeta que pasan como seda", "orquidea flor flores femenino mujer fucsia sensual"),
     "duelo": ("Rojo y azul", ob_dos, "rojo fucsia azul", "Frente a frente, tranquilo", "gamer rojo azul juego videojuego jugar play consola"),
     "aurora": ("Aurora", ob_aurora, "menta turquesa cobalto violeta magenta", "Cortinas de luz que se doblan", "aurora boreal polar noruega islandia"),
@@ -9521,12 +9524,13 @@ def md_despertar(i, t):                        # lo mismo en 10 minutos, para qu
     return DIA_ if x >= 1 else luz(tinta([TINTE["rojo"], TINTE["brasa"], TINTE["ambar"], VELA_, SUAVE_], x), .10 + .90 * x)
 
 
+ENTRADA = (3, 4, 2, 1, 0, 1, 2.5)                                          # qué tan lejos queda cada foco de la puerta
 def md_llegue(i, t):                           # la luz entra contigo por la puerta, recorre la pieza y se queda con el color de la hora
-    s = t - HONDO[i] * .75 - (.18 if LADO[i] > 0 else 0)
+    s = t - ENTRADA[i] * .6
     if s <= 0:
         return luz(TINTE["indigo"], .22)
     ola = math.exp(-((s - 1.1) / 1.0) ** 2)
-    otra = math.exp(-((t - 5.2 - (2 - min(2, HONDO[i])) * .5) / .9) ** 2)
+    otra = math.exp(-((t - 5.2 - (4 - ENTRADA[i]) * .3) / .9) ** 2)
     c = funde(tinta(_t("indigo fucsia naranjo"), min(1.0, s / 2.4)), TINTE["oro"], max(ola, .9 * otra))
     c = luz(c, .30 + .40 * suave(min(1.0, s / 2)) + .30 * max(ola, otra))
     return funde(c, e_cielo(i, t), suave(max(0.0, min(1.0, (t - 7) / 4))))
@@ -9552,7 +9556,7 @@ MI_DIA = {   # clave: nombre, para qué, función, segundos que dura (0 = se que
     "md_llegue": ("Llegué", "La luz te recibe desde la puerta", md_llegue, 0, _t("oro fucsia indigo"), "llegue bienvenida hola casa llegar volvi"),
     "md_dormir": ("Buenas noches", "Baja en 15 minutos y se apaga sola", md_dormir, 900, _t("ambar brasa rojo"), "buenas noches dormir acostarme sueno"),
     "md_listo": ("Arreglarme", "Luz pareja y fuerte para vestirte", _quieto(DIA_, DIA_, DIA_), 0, (DIA_, SUAVE_), "arreglarme vestirme espejo maquillaje ropa afeitarme ordenar limpiar"),
-    "md_foco": ("Concentrarme", "Blanco para ver bien y azul al fondo", lambda i, t: SUAVE_ if HONDO[i] < 2 else tinta(_t("cobalto cielo"), .5 + .5 * math.sin(t / 8 + LADO[i])), 0, (SUAVE_, TINTE["cobalto"]), "concentrarme estudiar trabajar computador leer tarea"),
+    "md_foco": ("Concentrarme", "Blanco para ver bien y azul al fondo", lambda i, t: SUAVE_ if ESCRITORIO[i] < 2 else tinta(_t("cobalto cielo"), .5 + .5 * math.sin(t / 8 + LADO[i])), 0, (SUAVE_, TINTE["cobalto"]), "concentrarme estudiar trabajar computador leer tarea"),
     "md_leer": ("Leer", "Cálida cerca, suave al fondo", lambda i, t: CALIDA_ if HONDO[i] == 0 else VELA_ if HONDO[i] == 1 else luz(TINTE["ambar"], .55), 0, (CALIDA_, TINTE["ambar"]), "leer libro lectura"),
     "md_peli": ("Ver una peli", "Oscura cerca y color detrás de la pantalla", lambda i, t: luz(tinta(_t("indigo cobalto violeta"), .5 + .5 * math.sin(t / 11 + LADO[i])), (.24, .42, .80)[int(min(2, HONDO[i]))]), 0, _t("indigo cobalto violeta"), "peli pelicula serie netflix cine tele television"),
     "md_camara": ("Cámara", "Cara bien iluminada y color de fondo", lambda i, t: SUAVE_ if HONDO[i] == 0 else luz(tinta(_t("fucsia violeta cobalto"), .5 + .4 * math.sin(t / 10) + .3 * LADO[i]), .62 + .3 * (HONDO[i] > 1)), 0, (SUAVE_, TINTE["fucsia"], TINTE["violeta"]), "camara foto fotos selfie video grabar tiktok videollamada historia"),
@@ -9756,12 +9760,143 @@ for _k2, (_n, _m, _c, _d, _w, *_x) in OBRAS2.items():
     EFECTOS[_clave] = (_n, "", "Ambientes", _d, _t(_c)[:4], _Obra(_m, _t(_c), *_x), .05, False)
     COLECCION["Ambientes"].append(_clave)
     PALABRAS[_clave] = _w
-EN_ORDEN = [(g, ["ob_" + x for x in v.split()]) for g, v in (
-    ("Atardeceres y amaneceres", "llamas mar rosado cordillera tropical soltormenta ipanema alba angeles rayoverde solrojo primera desierto"),
-    ("Bosques y tormentas", "electrica bosque granizo tbosque bosquealba tormenta volcan huracan escampa cascada nevazon niebla aurora selva fogata luciernagas lava"),
-    ("Playa y mar", "bora surf arrecife fondo beachclub marnoche hielo"),
-    ("Noche y ciudad", "miami estrellas tokio medianoche ruta galaxia lluvia eclipse"),
-    ("Elegantes", "whisky orquidea duelo rosas velas amatista"))]
+# Una escena por foto: los colores salen de la foto misma.  grupo | foto | cuadro | nombre | movimiento | colores | qué es
+OBRAS3 = """A|2168|0|Playa dorada|puesta|oro naranjo rojo rosa violeta indigo|El sol baja de dorado a rosa
+A|1191|0|Palmera al sol|puesta|oro ambar naranjo coral fucsia violeta|El sol baja de dorado a coral
+A|1170|0|Palmeras al atardecer|puesta|oro ambar naranjo rojo magenta indigo|El sol baja de dorado a rojo
+A|3100|0|Orilla al atardecer|puesta|oro ambar naranjo rosa magenta azul|El sol baja de dorado a rosa
+A|38948|0|Mar abierto|puesta|oro ambar naranjo coral ciruela indigo|El sol baja de dorado a coral
+A|44496|0|Playa tranquila|puesta|oro ambar naranjo rojo vino violeta|El sol baja de dorado a rojo
+A|4999|0|Bahía desde el aire|llamas|ambar naranjo brasa rojo oro|El cielo prendido en ámbar y naranjo
+A|4695|0|Nubes sobre los cerros|amanece|cielo celeste rosa ambar oro|De azul cielo a dorado, despacito
+A|4998|0|Lago encendido|puesta|oro ambar lima fucsia violeta indigo|El sol baja de dorado a fucsia
+A|28339|1|Neblina al amanecer|amanece|turquesa menta cobalto ambar oro|De turquesa a dorado, despacito
+A|31746|0|Rocas y espuma|puesta|oro ambar coral rosa agua cobalto|El sol baja de dorado a rosa
+A|31629|0|Antes del amanecer|amanece|azul indigo cobalto rosa naranjo|De azul a naranjo, despacito
+A|19243|0|Amanecer con nieve|amanece|cobalto cielo rosa naranjo oro|De cobalto a dorado, despacito
+A|3981|0|El faro|puesta|oro ambar naranjo rosa violeta azul|El sol baja de dorado a rosa
+A|30468|0|Amanecer en la ciudad|amanece|cobalto violeta coral ambar oro|De cobalto a dorado, despacito
+A|3394|1|Pinos al atardecer|puesta|oro ambar naranjo rosa violeta indigo|El sol baja de dorado a rosa
+A|4357|3|Cerros al amanecer|amanece|azul indigo violeta fucsia ambar|De azul a ámbar, despacito
+A|27028|0|Valle al amanecer|amanece|cobalto menta pasto ambar oro|De cobalto a dorado, despacito
+A|5372|0|Golfo escondido|puesta|oro ambar coral fucsia violeta|El sol baja de dorado a fucsia
+A|5031|0|Sabana|llamas|vino rojo naranjo ambar oro|El cielo prendido en rojo vino y rojo
+A|31607|0|Sol sobre el bosque|amanece|cobalto cielo coral naranjo ambar|De cobalto a ámbar, despacito
+A|15169|0|Océano de fuego|llamas|rojo brasa naranjo ambar oro|El cielo prendido en rojo y rojo brasa
+A|11038|0|Golden Gate|puesta|oro ambar naranjo coral violeta cobalto|El sol baja de dorado a coral
+A|44370|0|Volando sobre el mar|puesta|oro ambar rojo magenta indigo|El sol baja de dorado a magenta
+A|44500|0|Terraza al mar|puesta|oro ambar naranjo rosa magenta azul|El sol baja de dorado a rosa
+A|5002|0|Lago rojo|llamas|vino rojo brasa naranjo ambar|El cielo prendido en rojo vino y rojo
+A|4204|0|Desde el avión|puesta|rosa fucsia violeta cobalto azul indigo|El sol baja de dorado a cobalto
+A|3133|0|El sol se esconde|puesta|oro ambar naranjo rojo vino violeta|El sol baja de dorado a rojo
+A|28844|0|Cordillera al atardecer|puesta|oro naranjo rosa magenta violeta azul|El sol baja de dorado a magenta
+A|34363|0|Reflejo en el agua|olas|cobalto violeta naranjo oro|Olas en cobalto que revientan en dorado
+A|1183|0|Sol sobre las colinas|puesta|oro ambar naranjo fucsia violeta cobalto|El sol baja de dorado a fucsia
+A|21168|0|Otoño dorado|amanece|cielo violeta brasa naranjo oro|De azul cielo a dorado, despacito
+P|51500|0|Olas turquesa|olas|agua celeste cobalto luna|Olas en aguamarina que revientan en blanco luna
+P|1564|0|Arena blanca|agua|cielo celeste turquesa oro|Reflejos en azul cielo y celeste
+P|5369|0|Isla tropical|agua|agua celeste cielo turquesa|Reflejos en aguamarina y celeste
+P|5016|0|Ola tras ola|olas|celeste cielo cobalto agua|Olas en celeste que revientan en aguamarina
+P|4645|0|Bajo la palmera|bosque|turquesa celeste cielo oro|Hojas en turquesa y sol que se cuela
+P|4078|0|Rompiente|olas|menta turquesa celeste oro|Olas en menta que revientan en dorado
+P|1954|0|Caleta|agua|turquesa menta agua oro|Reflejos en turquesa y menta
+P|4157|0|Fuegos en la playa|estrellas|indigo azul violeta oro|Titilan, y a veces cruza una
+P|1085|0|Rocas al sol|olas|cobalto celeste agua oro|Olas en cobalto que revientan en dorado
+P|44391|0|Islote|agua|cobalto menta turquesa lima|Reflejos en cobalto y menta
+P|42498|0|Península|agua|agua celeste cielo turquesa|Reflejos en aguamarina y celeste
+P|4692|0|Isla perdida|agua|agua celeste oro turquesa|Reflejos en aguamarina y celeste
+P|5371|0|Playa escondida|agua|turquesa menta agua oro|Reflejos en turquesa y menta
+P|44397|0|Roqueríos|olas|menta turquesa celeste oro|Olas en menta que revientan en dorado
+P|44974|0|Peces de colores|agua|celeste cobalto fucsia oro|Reflejos en celeste y cobalto
+P|2091|0|Espuma turquesa|olas|celeste turquesa menta luna|Olas en celeste que revientan en blanco luna
+P|44372|0|Mar profundo|agua|agua celeste cielo turquesa|Reflejos en aguamarina y celeste
+P|48527|0|Olas gigantes|olas|azul cobalto celeste luna|Olas en azul que revientan en blanco luna
+P|5363|0|Muelle y lanchas|agua|agua celeste turquesa cobalto|Reflejos en aguamarina y celeste
+P|4291|0|Cardumen|orbita|celeste cielo cobalto azul|Celeste y azul cielo dando la vuelta
+P|7194|0|La gran ola|olas|agua celeste cobalto luna|Olas en aguamarina que revientan en blanco luna
+P|25163|0|Sol en el agua|agua|celeste turquesa agua oro|Reflejos en celeste y turquesa
+P|4466|0|El cielo desde abajo|agua|celeste cielo cobalto turquesa|Reflejos en celeste y azul cielo
+P|4045|0|Piscina|agua|cielo oro turquesa celeste|Reflejos en azul cielo y dorado
+P|5008|0|Bahía turquesa|agua|menta turquesa celeste oro|Reflejos en menta y turquesa
+P|4465|0|Tortuga marina|agua|azul cobalto turquesa oro|Reflejos en azul y cobalto
+B|572|0|Salto escondido|cascada|verde pasto turquesa luna|Agua que cae en verde y verde pasto
+B|41574|0|Sendero|bosque|pasto verde menta ambar|Hojas en verde pasto y sol que se cuela
+B|5040|1|Árboles gigantes|bosque|verde menta pasto oro|Hojas en verde y sol que se cuela
+B|51110|0|Destellos entre hojas|bosque|turquesa verde celeste oro|Hojas en turquesa y sol que se cuela
+B|41575|0|Camino al anochecer|bosque|cobalto turquesa menta ambar|Hojas en cobalto y sol que se cuela
+B|32977|0|Entre palmeras|bosque|verde pasto menta oro|Hojas en verde y sol que se cuela
+B|6806|0|Aguacero tropical|lluvia|verde menta turquesa lima|Gotas sobre verde y menta
+B|2187|0|Mañana de niebla|niebla|celeste turquesa menta miel|Bruma en celeste que avanza
+B|2846|0|Ventana con lluvia|lluvia|cobalto indigo cielo ambar|Gotas sobre cobalto y índigo
+B|20311|0|Lluvia en el auto|lluvia|menta agua celeste cobalto|Gotas sobre menta y aguamarina
+B|18310|1|Hojas mojadas|bosque|verde menta turquesa miel|Hojas en verde y sol que se cuela
+B|25106|0|Nevada lenta|nieve|celeste cielo cobalto azul|Copos que bajan lento
+B|18354|0|Copos azules|nieve|celeste cielo cobalto azul|Copos que bajan lento
+B|48402|0|Hielo ártico|agua|cobalto cielo celeste luna|Reflejos en cobalto y azul cielo
+B|46384|0|Niágara|cascada|turquesa menta agua luna|Agua que cae en turquesa y menta
+B|11060|0|Iguazú|cascada|verde menta celeste luna|Agua que cae en verde y menta
+B|50566|0|Cascada al sol|cascada|verde turquesa celeste oro|Agua que cae en verde y turquesa
+B|48407|0|Cascada con arcoíris|escampa|cobalto indigo|Agua, sol y arcoíris
+B|539|0|Agua que cae|cascada|ambar miel celeste luna|Agua que cae en ámbar y miel
+B|9598|0|Hojas de otoño|seda|brasa naranjo ambar oro|Rojo brasa y naranjo que pasan suave
+B|1168|0|Flores rosadas|seda|fucsia magenta rosa celeste|Fucsia y magenta que pasan suave
+B|4881|0|Campo de girasoles|bosque|verde pasto celeste oro|Hojas en verde y sol que se cuela
+B|1186|0|Flores silvestres|seda|celeste cielo menta rosa|Celeste y azul cielo que pasan suave
+T|4422|0|Tormenta nocturna|electrica|indigo magenta coral ambar luna|Crece, revienta y se calma
+T|45239|0|Mar bravo|olas|turquesa agua cobalto luna|Olas en turquesa que revientan en blanco luna
+T|47698|1|Dentro de la nube|tormenta|azul indigo cobalto violeta|Nubes en azul y relámpagos lejos
+T|9681|0|Frente de tormenta|electrica|cobalto turquesa azul hielo luna|Crece, revienta y se calma
+T|4423|0|Tormenta en la montaña|tormenta|indigo cobalto cielo coral|Nubes en índigo y relámpagos lejos
+T|48524|0|Olas contra las rocas|olas|turquesa agua celeste miel|Olas en turquesa que revientan en miel
+N|4455|0|Tokio desde arriba|neon|ambar oro rojo cobalto brasa|Ámbar, dorado y rojo que se turnan
+N|41375|3|Ciudad al anochecer|neon|rojo indigo rosa azul naranjo|Rojo, índigo y rosa que se turnan
+N|1238|0|Luz de neón|neon|indigo violeta fucsia celeste azul|Índigo, violeta y fucsia que se turnan
+N|5399|0|Autopista neón|neon|agua celeste fucsia cobalto violeta|Aguamarina, celeste y fucsia que se turnan
+N|18146|0|Partículas moradas|bichos|violeta magenta fucsia|Lucecitas que aparecen solas
+N|14166|0|Túnel de luz|orbita|celeste cobalto agua violeta|Celeste y cobalto dando la vuelta
+N|31600|0|Estructuras de luz|galaxia|azul cobalto agua violeta luna|Brazos en azul y cobalto que giran
+N|4331|0|Tráfico con lluvia|lluvia|indigo oro cobalto cielo|Gotas sobre índigo y dorado
+N|4332|0|Nueva York con lluvia|neon|rojo rosa indigo cobalto ambar|Rojo, rosa y índigo que se turnan
+N|4338|0|Esquina de noche|ruta|indigo azul oro brasa|Luces que pasan una tras otra
+N|4067|0|Túnel|ruta|azul rosa fucsia rojo|Luces que pasan una tras otra
+N|4150|0|Rueda de Londres|neon|fucsia ambar cobalto oro violeta|Fucsia, ámbar y cobalto que se turnan
+N|1773|0|Chicago|neon|cobalto ambar celeste naranjo azul|Cobalto, ámbar y celeste que se turnan
+N|4148|0|Vía Láctea|galaxia|azul indigo violeta cobalto luna|Brazos en azul y índigo que giran
+N|4040|0|Aurora al amanecer|aurora|cobalto violeta rosa naranjo ambar|Cortinas en cobalto y violeta
+N|4036|0|Aurora amarilla|aurora|lima verde indigo violeta|Cortinas en verde lima y verde
+N|4033|0|Aurora verde|aurora|pasto verde menta violeta|Cortinas en verde pasto y verde
+N|4034|0|Aurora rosada|aurora|rosa magenta violeta menta lima|Cortinas en rosa y magenta
+N|4038|0|Aurora azul|aurora|agua celeste cobalto violeta|Cortinas en aguamarina y celeste
+N|1704|0|Estrellas sobre el lago|estrellas|azul cobalto violeta miel|Titilan, y a veces cruza una
+N|4124|0|Mil estrellas|estrellas|azul indigo cobalto luna|Titilan, y a veces cruza una
+N|1610|0|Espacio|galaxia|azul indigo violeta magenta luna|Brazos en azul y índigo que giran
+N|4433|3|Luna llena|hondo|azul cobalto miel|Azul profundo que respira
+N|4064|0|Fuegos artificiales|estrellas|indigo violeta rojo oro|Titilan, y a veces cruza una
+N|683|3|Chispas|brasas|vino brasa ambar oro|Brasas que respiran
+N|38|0|Luces de fiesta|bichos|cobalto violeta oro|Lucecitas que aparecen solas
+E|1243|0|Leña|brasas|rojo brasa naranjo oro|Brasas que respiran
+E|48299|3|Brasas al viento|brasas|rojo brasa naranjo oro|Brasas que respiran
+E|514|3|Noche de camping|brasas|vino brasa naranjo ambar|Brasas que respiran
+E|44562|0|Luces de Navidad|bichos|rojo verde oro|Lucecitas que aparecen solas
+E|4403|0|Templo en Japón|dos|rojo brasa cobalto|Rojo y cobalto, frente a frente
+E|4691|0|Venecia|agua|cobalto turquesa ambar oro|Reflejos en cobalto y turquesa
+E|4149|0|Dunas del Sahara|seda|naranjo ambar coral cielo|Naranjo y ámbar que pasan suave
+E|4049|0|Cactus al atardecer|puesta|ambar naranjo rojo vino cobalto indigo|El cielo rojo y la noche que llega"""
+FOTOS, DE_FOTO = {}, {}
+for _l in OBRAS3.split("\n"):
+    _g, _id, _cu, _n, _m, _c, _d = _l.split("|")
+    _clave = "ob_f" + _id
+    EFECTOS[_clave] = (_n, "", "Ambientes", _d, _t(_c)[:4], _Obra(globals()["ob_" + _m], _t(_c)), .05, False)
+    COLECCION["Ambientes"].append(_clave)
+    PALABRAS[_clave] = _n.lower().translate(str.maketrans("áéíóúñ", "aeioun"))
+    FOTOS[_clave] = [int(_id), int(_cu)]
+    DE_FOTO.setdefault(_g, []).append("f" + _id)
+EN_ORDEN = [(g, ["ob_" + x for x in v.split() + sum((DE_FOTO[y] for y in z), [])]) for g, v, z in (
+    ("Atardeceres y amaneceres", "llamas mar rosado cordillera tropical soltormenta ipanema alba angeles rayoverde solrojo primera desierto", "A"),
+    ("Bosques y tormentas", "electrica bosque granizo tbosque bosquealba tormenta volcan huracan escampa cascada nevazon niebla aurora selva fogata luciernagas lava", "TB"),
+    ("Playa y mar", "bora surf arrecife fondo beachclub marnoche hielo", "P"),
+    ("Noche y ciudad", "miami estrellas tokio medianoche ruta galaxia lluvia eclipse", "N"),
+    ("Elegantes", "whisky orquidea duelo rosas velas amatista", "E"))]
 
 
 # ---------- Estudiar: cuánta luz y de qué color el fondo.  Lo blanco no se mueve, para no distraer ----------
@@ -9769,7 +9904,7 @@ ESTUDIO = {}
 for _nivel, (_cer, _med, _fon) in {"poca": ((VELA_, .60), (VELA_, .36), .40), "media": ((CALIDA_, .86), (SUAVE_, .80), .66), "harta": ((DIA_, 1), (DIA_, 1), 1)}.items():
     for _col, _pal in {"blanco": None, "azul": "cobalto cielo", "verde": "turquesa menta", "violeta": "violeta indigo", "ambar": "ambar naranjo", "rosado": "fucsia rosa"}.items():
         def _est(i, t, a=_cer, b=_med, f=_fon, p=_pal):
-            h = HONDO[i]
+            h = ESCRITORIO[i]
             return luz(*a) if h == 0 else luz(*b) if h == 1 else luz(tinta(_t(p), .5 + .5 * math.sin(t / 14 + LADO[i])), f) if p else luz(a[0], f)
         _clave = f"est_{_nivel}_{_col}"
         ESTUDIO[_clave] = 1
@@ -9831,7 +9966,7 @@ def _azul_puro(c):
 
 
 LUZ = {"si": 0}                            # "Más luz": 1 = los dos focos de cerca pasan a luz blanca, 2 = los cuatro de cerca, sea cual sea el efecto
-LUZ_CERCA = {1: dict.fromkeys((0, 5), (255, 196, 137)), 2: dict.fromkeys((0, 1, 4, 5), (255, 209, 163))}
+LUZ_CERCA = {1: dict.fromkeys((2, 3), (255, 196, 137)), 2: dict.fromkeys((1, 2, 3, 4), (255, 209, 163))}
 
 
 def a_la_pieza(cols, modo):
